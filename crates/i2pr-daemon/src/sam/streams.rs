@@ -591,10 +591,11 @@ impl SamDestinationBridge {
         dispatcher
             .bind_destination_hash(identity.id(), identity.id().as_netdb_key())
             .expect("destination hash bind");
+        let (streaming, receiver_streaming) = StreamingManager::new_paired(streaming_config);
         Self {
             identity,
             lease_set2,
-            streaming: StreamingManager::new(streaming_config.clone()),
+            streaming,
             routing: DestinationRouting::new(DestinationRoutingConfig::balanced()),
             session_manager: EciesSessionManager::new(EciesSessionConfig::balanced()),
             outbound_role,
@@ -603,7 +604,7 @@ impl SamDestinationBridge {
             receiver_dispatcher,
             receiver_session: EciesSessionManager::new(EciesSessionConfig::balanced()),
             receiver_routing: DestinationRouting::new(DestinationRoutingConfig::balanced()),
-            receiver_streaming: StreamingManager::new(streaming_config),
+            receiver_streaming,
             datagrams: i2pr_client::datagram::DatagramManager::new(),
             receiver_lease_set2_store: LeaseSet2Store::default(),
             receiver_now_seconds: now_seconds,
@@ -1541,6 +1542,7 @@ impl SamDestinationBridge {
 pub(crate) enum InboundStreamingTarget {
     Canonical,
     Mirror,
+    Ambiguous,
 }
 
 /// How one dequeued payload settled, so the drain loop
@@ -1751,21 +1753,28 @@ impl SamDestinationBridge {
         &self,
         local_receive_stream_id: u32,
     ) -> Option<InboundStreamingTarget> {
-        if self
+        let mirror = self
             .receiver_streaming()
             .lookup_inbound(local_receive_stream_id)
             .is_some()
-        {
-            return Some(InboundStreamingTarget::Mirror);
-        }
-        if self
+            || self
+                .receiver_streaming()
+                .lookup_outbound(local_receive_stream_id)
+                .is_some();
+        let canonical = self
             .streaming()
-            .lookup_outbound(local_receive_stream_id)
+            .lookup_inbound(local_receive_stream_id)
             .is_some()
-        {
-            return Some(InboundStreamingTarget::Canonical);
+            || self
+                .streaming()
+                .lookup_outbound(local_receive_stream_id)
+                .is_some();
+        match (mirror, canonical) {
+            (true, true) => Some(InboundStreamingTarget::Ambiguous),
+            (true, false) => Some(InboundStreamingTarget::Mirror),
+            (false, true) => Some(InboundStreamingTarget::Canonical),
+            (false, false) => None,
         }
-        None
     }
 
     /// Resolves the manager that owns one inbound
@@ -1809,6 +1818,7 @@ impl SamDestinationBridge {
     ) -> DequeuedPayloadOutcome {
         let target = self.classify_inbound_target(payload_bytes, is_server, mirror_accept_parked);
         let receive_outcome = match target {
+            InboundStreamingTarget::Ambiguous => return DequeuedPayloadOutcome::StreamingRejected,
             InboundStreamingTarget::Mirror => StreamingDestinationAdapter::receive(
                 payload_bytes,
                 &self.identity,
@@ -2500,10 +2510,7 @@ fn checkout_delivery(
     };
     let receiver_streaming = {
         let mut peer_guard = peer.inner.lock().expect("peer bridge poisoned");
-        std::mem::replace(
-            &mut peer_guard.receiver_streaming,
-            StreamingManager::new(StreamingConfig::balanced()),
-        )
+        peer_guard.receiver_streaming.take_for_delivery()
     };
     let receiver_datagrams = {
         let mut peer_guard = peer.inner.lock().expect("peer bridge poisoned");
@@ -2514,10 +2521,7 @@ fn checkout_delivery(
     };
     let peer_canonical_streaming = {
         let mut peer_guard = peer.inner.lock().expect("peer bridge poisoned");
-        std::mem::replace(
-            &mut peer_guard.streaming,
-            StreamingManager::new(StreamingConfig::balanced()),
-        )
+        peer_guard.streaming.take_for_delivery()
     };
     let receiver_lease_set2_store = {
         let mut peer_guard = peer.inner.lock().expect("peer bridge poisoned");
@@ -3668,6 +3672,267 @@ mod router_network_bridge_tests {
             0
         );
         assert_eq!(bridge.receiver_streaming().syn_ingress().observed, 0);
+    }
+
+    #[test]
+    fn same_destination_simultaneous_connect_and_accept_keep_distinct_owners() {
+        use i2pr_client::streaming::connection::ConnectionState;
+        let (local, mut bridge) = plan486_bridge();
+        bridge.receiver_streaming_mut().listen(0).unwrap();
+        let mut rng = ChaCha8Rng::seed_from_u64(0x4870_0011);
+        let remote = DestinationIdentity::generate(&mut rng).unwrap();
+        let local_ref = plan486_remote(&local);
+        let remote_ref = plan486_remote(&remote);
+        let mut peer = StreamingManager::new(StreamingConfig::balanced());
+        peer.listen(0).unwrap();
+
+        let open = |manager: &mut StreamingManager,
+                    identity: &DestinationIdentity,
+                    target: &RemoteDestination,
+                    rng: &mut ChaCha8Rng| {
+            let ConnectOutcome::SynSent {
+                connection_id,
+                receive_stream_id,
+                ..
+            } = manager
+                .connect(
+                    identity,
+                    target,
+                    0,
+                    0,
+                    DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                    PLAN486_NOW_MS,
+                    rng,
+                )
+                .unwrap()
+            else {
+                panic!("SYN")
+            };
+            (
+                connection_id,
+                receive_stream_id,
+                manager.drain_outbound().pop().unwrap(),
+            )
+        };
+        let accept = |manager: &mut StreamingManager,
+                      identity: &DestinationIdentity,
+                      target: &RemoteDestination,
+                      rng: &mut ChaCha8Rng| {
+            let cid = manager.accept(0, PLAN486_NOW_MS).unwrap();
+            let response = manager
+                .accept_inbound_syn(
+                    identity,
+                    target,
+                    cid,
+                    0,
+                    0,
+                    DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                    PLAN486_NOW_MS,
+                    rng,
+                )
+                .unwrap();
+            (cid, response)
+        };
+        let feed = |bridge: &mut SamDestinationBridge, request: &TransportSendRequest, parked| {
+            bridge.receive_dequeued_payload(
+                &plan486_inner_i2np_bytes(&request.application_payload),
+                &remote_ref.destination_hash,
+                PLAN486_NOW_MS,
+                false,
+                parked,
+            )
+        };
+        let at_peer = |peer: &mut StreamingManager, request: &TransportSendRequest| {
+            let envelope = decode_client_payload(
+                &request.application_payload,
+                i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+            )
+            .unwrap();
+            peer.process_inbound_packet(
+                &envelope.payload,
+                &local_ref.destination_hash,
+                &remote,
+                envelope.source_port,
+                envelope.destination_port,
+                PLAN486_NOW_MS,
+            )
+            .unwrap();
+        };
+
+        // Concurrent signed connects in opposite directions on one destination.
+        let (canonical_id, outbound_local, local_syn) =
+            open(bridge.streaming_mut(), &local, &remote_ref, &mut rng);
+        let (peer_outbound, _, remote_syn) = open(&mut peer, &remote, &local_ref, &mut rng);
+        assert!(matches!(
+            feed(&mut bridge, &remote_syn, true),
+            DequeuedPayloadOutcome::StreamingAccepted
+        ));
+        let (mirror_id, local_synack) = accept(
+            bridge.receiver_streaming_mut(),
+            &local,
+            &remote_ref,
+            &mut rng,
+        );
+        let inbound = bridge
+            .receiver_streaming()
+            .get_connection(mirror_id)
+            .unwrap();
+        let inbound_local = inbound.local_stream_id();
+        assert_eq!(inbound.remote_stream_id(), outbound_local);
+        at_peer(&mut peer, &local_syn);
+        let (peer_inbound, remote_synack) = accept(&mut peer, &remote, &local_ref, &mut rng);
+        at_peer(&mut peer, &local_synack);
+        assert_eq!(
+            peer.get_connection(peer_outbound).unwrap().state(),
+            ConnectionState::Established
+        );
+        assert!(
+            matches!(
+                feed(&mut bridge, &remote_synack, false),
+                DequeuedPayloadOutcome::StreamingAccepted
+            ),
+            "simultaneous local stream-id collision={}, canonical SYNACK accepted={}, mirror SYNACK observed={}",
+            outbound_local == inbound_local,
+            bridge.streaming().syn_response_ingress().accepted,
+            bridge.receiver_streaming().syn_response_ingress().observed
+        );
+        assert_eq!(
+            bridge
+                .streaming()
+                .get_connection(canonical_id)
+                .unwrap()
+                .state(),
+            ConnectionState::Established
+        );
+        assert_ne!(outbound_local, inbound_local);
+
+        let mut late = None;
+        for (remote_id, local_id, mirror, inbound_bytes, outbound_bytes) in [
+            (
+                peer_outbound,
+                mirror_id,
+                true,
+                b"accepted data".as_slice(),
+                b"mirror response".as_slice(),
+            ),
+            (
+                peer_inbound,
+                canonical_id,
+                false,
+                b"opened data".as_slice(),
+                b"canonical response".as_slice(),
+            ),
+        ] {
+            let data = peer
+                .send_data(
+                    remote_id,
+                    &remote,
+                    &local_ref,
+                    0,
+                    0,
+                    inbound_bytes,
+                    PLAN486_NOW_MS,
+                )
+                .unwrap();
+            assert!(matches!(
+                feed(&mut bridge, &data, false),
+                DequeuedPayloadOutcome::StreamingAccepted
+            ));
+            let manager = if mirror {
+                bridge.receiver_streaming_mut()
+            } else {
+                bridge.streaming_mut()
+            };
+            assert_eq!(
+                manager.drain_delivered_for(local_id)[0].bytes,
+                inbound_bytes
+            );
+            let reply = manager
+                .send_data(
+                    local_id,
+                    &local,
+                    &remote_ref,
+                    0,
+                    0,
+                    outbound_bytes,
+                    PLAN486_NOW_MS,
+                )
+                .unwrap();
+            at_peer(&mut peer, &reply);
+            assert_eq!(peer.drain_delivered_for(remote_id)[0].bytes, outbound_bytes);
+            if mirror {
+                late = Some(data);
+            }
+        }
+        let late = late.unwrap();
+
+        // Unexpected legacy duplicate owner must reject before either manager.
+        let mut legacy = StreamingManager::new(StreamingConfig::balanced());
+        for _ in 0..2 {
+            open(&mut legacy, &local, &remote_ref, &mut rng);
+        }
+        assert!(legacy.lookup_outbound(inbound_local).is_some());
+        let saved = std::mem::replace(&mut bridge.streaming, legacy);
+        let before = bridge.receiver_streaming().data_packet_ingress();
+        assert!(matches!(
+            feed(&mut bridge, &late, false),
+            DequeuedPayloadOutcome::StreamingRejected
+        ));
+        assert_eq!(bridge.receiver_streaming().data_packet_ingress(), before);
+        assert_eq!(bridge.streaming().data_packet_ingress().observed, 0);
+        bridge.streaming = saved;
+
+        for (remote_id, local_id, mirror) in [
+            (peer_outbound, mirror_id, true),
+            (peer_inbound, canonical_id, false),
+        ] {
+            let close = peer
+                .send_close(remote_id, &remote, &local_ref, 0, 0, PLAN486_NOW_MS)
+                .unwrap();
+            assert!(matches!(
+                feed(&mut bridge, &close, false),
+                DequeuedPayloadOutcome::StreamingAccepted
+            ));
+            let manager = if mirror {
+                bridge.receiver_streaming_mut()
+            } else {
+                bridge.streaming_mut()
+            };
+            let reply = manager
+                .send_close(local_id, &local, &remote_ref, 0, 0, PLAN486_NOW_MS)
+                .unwrap();
+            at_peer(&mut peer, &reply);
+            assert_eq!(
+                manager.get_connection(local_id).unwrap().state(),
+                ConnectionState::Closed
+            );
+            manager.remove_connection(local_id).unwrap();
+            peer.remove_connection(remote_id).unwrap();
+        }
+
+        let (_, reopened, _) = open(bridge.streaming_mut(), &local, &remote_ref, &mut rng);
+        let (_, _, fresh_inbound) = open(&mut peer, &remote, &local_ref, &mut rng);
+        assert!(matches!(
+            feed(&mut bridge, &fresh_inbound, true),
+            DequeuedPayloadOutcome::StreamingAccepted
+        ));
+        let (new_mirror, _) = accept(
+            bridge.receiver_streaming_mut(),
+            &local,
+            &remote_ref,
+            &mut rng,
+        );
+        let accepted_again = bridge
+            .receiver_streaming()
+            .get_connection(new_mirror)
+            .unwrap()
+            .local_stream_id();
+        assert!(![outbound_local, inbound_local].contains(&reopened));
+        assert!(![outbound_local, inbound_local, reopened].contains(&accepted_again));
+        assert!(matches!(
+            feed(&mut bridge, &late, false),
+            DequeuedPayloadOutcome::StreamingRejected
+        ));
     }
 
     #[test]

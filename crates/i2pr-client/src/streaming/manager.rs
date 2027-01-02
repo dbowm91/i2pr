@@ -41,6 +41,10 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use i2pr_crypto::verify_signature;
 use i2pr_proto::streaming::{
@@ -210,6 +214,8 @@ pub enum StreamingManagerError {
     Config(String),
     #[error("streaming manager connection table full")]
     ConnectionTableFull,
+    #[error("destination stream identifier space exhausted")]
+    StreamIdSpaceExhausted,
     #[error("streaming manager listener backlog full")]
     ListenerBacklogFull,
     #[error("streaming manager port already in use")]
@@ -325,6 +331,8 @@ pub struct StreamingManager {
     /// Next inbound stream ID candidate (the id we assign as our
     /// `local_receive_stream_id`).
     next_inbound_stream_id: u32,
+    /// Issued ordinal shared by the two managers of a paired destination.
+    paired_stream_ids: Option<Arc<AtomicU64>>,
     /// In-order application bytes delivered by processed inbound
     /// packets, awaiting the runtime drain.
     pending_delivered: VecDeque<DeliveredApplicationBytes>,
@@ -410,6 +418,7 @@ impl StreamingManager {
             next_connection_id: 1,
             // The non-zero range is canonical for I2P Streaming.
             next_inbound_stream_id: 0x8000_0000,
+            paired_stream_ids: None,
             pending_delivered: VecDeque::new(),
             pending_bytes_by_connection: BTreeMap::new(),
             choking_connections: BTreeSet::new(),
@@ -423,6 +432,25 @@ impl StreamingManager {
             ack_generation: AckGenerationAccounting::default(),
             lease_replacements_used: BTreeMap::new(),
         }
+    }
+
+    /// Creates two managers belonging to the same local Destination.
+    /// Both allocate from one nonzero identifier space without reuse.
+    pub fn new_paired(config: StreamingConfig) -> (Self, Self) {
+        let issued = Arc::new(AtomicU64::new(0));
+        let mut first = Self::new(config.clone());
+        let mut second = Self::new(config);
+        first.paired_stream_ids = Some(Arc::clone(&issued));
+        second.paired_stream_ids = Some(issued);
+        (first, second)
+    }
+
+    /// Temporarily takes delivery state while keeping the same paired
+    /// identifier owner in the empty replacement.
+    pub fn take_for_delivery(&mut self) -> Self {
+        let mut replacement = Self::new(self.config.clone());
+        replacement.paired_stream_ids = self.paired_stream_ids.clone();
+        std::mem::replace(self, replacement)
     }
 
     /// Returns the manager configuration.
@@ -646,9 +674,9 @@ impl StreamingManager {
             });
         }
 
+        let local_receive_stream_id = self.allocate_inbound_stream_id()?;
         let connection_id = ConnectionId::new(self.next_connection_id);
         self.next_connection_id = self.next_connection_id.saturating_add(1);
-        let local_receive_stream_id = self.allocate_inbound_stream_id();
         // Originator SYN uses `sendStreamId = 0` until
         // the peer supplies the id via the SYN response.
         let request = self.build_syn_packet(
@@ -711,7 +739,18 @@ impl StreamingManager {
         })
     }
 
-    fn allocate_inbound_stream_id(&mut self) -> u32 {
+    fn allocate_inbound_stream_id(&mut self) -> Result<u32, StreamingManagerError> {
+        if let Some(issued) = &self.paired_stream_ids {
+            let space = u64::from(u32::MAX);
+            let ordinal = issued
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    (n < space).then(|| n + 1)
+                })
+                .map_err(|_| StreamingManagerError::StreamIdSpaceExhausted)?;
+            // Traverse every nonzero u32 exactly once, starting at the
+            // existing initial value. No manager-specific wire partition.
+            return Ok(((ordinal + 0x7fff_ffff) % space + 1) as u32);
+        }
         let mut candidate = self.next_inbound_stream_id;
         while self.inbound_by_stream.contains_key(&candidate)
             || self.outbound_by_stream.contains_key(&candidate)
@@ -719,7 +758,7 @@ impl StreamingManager {
             candidate = candidate.wrapping_add(1);
         }
         self.next_inbound_stream_id = candidate.wrapping_add(1);
-        candidate
+        Ok(candidate)
     }
 
     /// Encodes, signs, and wraps one signed streaming packet
@@ -863,7 +902,7 @@ impl StreamingManager {
         remote_port: u16,
         advertised_max_payload: u16,
     ) -> Result<TransportSendRequest, StreamingManagerError> {
-        let local_receive_stream_id = self.allocate_inbound_stream_id();
+        let local_receive_stream_id = self.allocate_inbound_stream_id()?;
         self.build_syn_packet(
             local_dest,
             remote,
@@ -1351,9 +1390,15 @@ impl StreamingManager {
         // `remote_stream_id` (which we send to them as
         // `receiveStreamId`). The peer signing key is retained so
         // later signed control packets can verify without FROM.
+        let local_receive_stream_id = match self.allocate_inbound_stream_id() {
+            Ok(id) => id,
+            Err(error) => {
+                self.note_syn_ingress_rejected(SynIngressRejectCause::Validation);
+                return Err(error);
+            }
+        };
         let connection_id = ConnectionId::new(self.next_connection_id);
         self.next_connection_id = self.next_connection_id.saturating_add(1);
-        let local_receive_stream_id = self.allocate_inbound_stream_id();
         let remote_send_stream_id = packet.receive_stream_id;
         let remote_advertised_max = packet.options.max_payload_size;
         let mut conn = StreamingConnection::new_inbound(
@@ -2860,6 +2905,91 @@ mod tests {
     fn destination(seed: u64) -> DestinationIdentity {
         let mut rng = ChaCha8Rng::seed_from_u64(seed);
         DestinationIdentity::generate(&mut rng).expect("destination identity")
+    }
+
+    #[test]
+    fn paired_stream_id_owner_survives_checkout_and_exhausts_without_reuse() {
+        use super::StreamingManagerError;
+        use std::sync::atomic::Ordering;
+
+        let (mut canonical, mut mirror) = StreamingManager::new_paired(StreamingConfig::balanced());
+        let local = destination(0x4871);
+        let peer = destination(0x4872);
+        let remote_for = |identity: &DestinationIdentity| RemoteDestination {
+            destination_hash: *identity.id().as_hash().as_bytes(),
+            signing_public_key: identity.destination().signing_key().clone(),
+            static_public_key: identity.static_public_bytes(),
+        };
+        let remote_ref = remote_for(&peer);
+        let local_ref = remote_for(&local);
+        let mut rng = ChaCha8Rng::seed_from_u64(0x4873);
+
+        for (manager, expected) in [(&mut canonical, 0x8000_0000), (&mut mirror, 0x8000_0001)] {
+            assert_eq!(
+                manager
+                    .build_probe_syn_request(&local, &remote_ref, 0, 0, 1024)
+                    .unwrap()
+                    .receive_stream_id,
+                expected
+            );
+        }
+        let mut checked_out = mirror.take_for_delivery();
+        assert_eq!(mirror.allocate_inbound_stream_id().unwrap(), 0x8000_0002);
+        assert_eq!(
+            checked_out.allocate_inbound_stream_id().unwrap(),
+            0x8000_0003
+        );
+        mirror = checked_out;
+        assert_eq!(canonical.allocate_inbound_stream_id().unwrap(), 0x8000_0004);
+
+        let issued = canonical.paired_stream_ids.as_ref().unwrap().clone();
+        issued.store(u64::from(u32::MAX - 0x8000_0000), Ordering::Relaxed);
+        assert_eq!(canonical.allocate_inbound_stream_id().unwrap(), u32::MAX);
+        assert_eq!(mirror.allocate_inbound_stream_id().unwrap(), 1);
+        issued.store(u64::from(u32::MAX) - 1, Ordering::Relaxed);
+        assert_eq!(mirror.allocate_inbound_stream_id().unwrap(), 0x7fff_ffff);
+        let before_connection_id = canonical.next_connection_id;
+        assert!(matches!(
+            canonical.connect(&local, &remote_ref, 0, 0, 1024, NOW_MS, &mut rng),
+            Err(StreamingManagerError::StreamIdSpaceExhausted)
+        ));
+        assert_eq!(canonical.next_connection_id, before_connection_id);
+        assert_eq!(canonical.connection_count(), 0);
+        assert!(canonical.drain_outbound().is_empty());
+        assert!(matches!(
+            mirror.build_probe_syn_request(&local, &remote_ref, 0, 0, 1024),
+            Err(StreamingManagerError::StreamIdSpaceExhausted)
+        ));
+
+        let mut originator = StreamingManager::new(StreamingConfig::balanced());
+        originator
+            .connect(&peer, &local_ref, 0, 0, 1024, NOW_MS, &mut rng)
+            .unwrap();
+        let syn = originator.drain_outbound().pop().unwrap();
+        let decoded = decode_client_payload(
+            &syn.application_payload,
+            i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+        )
+        .unwrap();
+        mirror.listen(0).unwrap();
+        let before_connection_id = mirror.next_connection_id;
+        assert!(matches!(
+            mirror.process_inbound_packet(
+                &decoded.payload,
+                &remote_ref.destination_hash,
+                &local,
+                0,
+                0,
+                NOW_MS
+            ),
+            Err(StreamingManagerError::StreamIdSpaceExhausted)
+        ));
+        assert_eq!(mirror.next_connection_id, before_connection_id);
+        assert_eq!(mirror.connection_count(), 0);
+        assert_eq!(mirror.listener_backlog(0), 0);
+        assert!(mirror.drain_outbound().is_empty());
+        assert_eq!(mirror.syn_ingress().observed, 1);
+        assert_eq!(mirror.syn_ingress().accepted, 0);
     }
 
     fn raw_data_packet(send_stream_id: u32, receive_stream_id: u32, sequence: u32) -> Vec<u8> {

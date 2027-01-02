@@ -90,6 +90,8 @@ pub enum LocalDeliveryError {
     Reconstruct(ReconstructError),
     /// The streaming adapter rejected the inbound packet.
     Adapter(StreamingAdapterError),
+    /// Both local managers unexpectedly claim the same stream identifier.
+    AmbiguousStreamOwner,
     /// The datagram manager rejected the inbound datagram
     /// (malformed, unverifiable, oversize, or queue-full).
     Datagram(crate::datagram::DatagramError),
@@ -112,6 +114,7 @@ impl std::fmt::Display for LocalDeliveryError {
             Self::NoPayload => formatter.write_str("no queued application payload"),
             Self::Reconstruct(error) => write!(formatter, "reconstruct: {error}"),
             Self::Adapter(error) => write!(formatter, "streaming adapter: {error}"),
+            Self::AmbiguousStreamOwner => formatter.write_str("ambiguous local stream owner"),
             Self::Datagram(error) => write!(formatter, "datagram manager: {error}"),
             Self::InvalidInboundTunnel => formatter.write_str("inbound tunnel has no IBGW hop"),
             Self::Session(error) => write!(formatter, "ECIES session pairing: {error}"),
@@ -551,13 +554,8 @@ fn feed_one_payload(
     sender_destination_hash_bytes: [u8; 32],
     local_destination_hash_bytes: [u8; 32],
 ) -> Result<FedPayload, LocalDeliveryError> {
-    // Peek the streaming packet header to route the packet to the
-    // correct StreamingManager. The streaming manager
-    // that issued the outbound SYN owns the outbound connection
-    // state (including `outbound_by_stream`). A SYN response must
-    // therefore land on the *canonical* outbound manager, not on
-    // the receiver-side mirror. Other traffic (inbound SYN, data
-    // on the receiver, etc.) stays on the mirror.
+    // Route Streaming by the local receive ID in sendStreamId, not
+    // the peer's receiveStreamId. Initial SYNs reach the listener mirror.
     //
     // The dispatcher payload is an i2pd-compatible I2NP envelope
     // carrying the i2cp
@@ -573,6 +571,9 @@ fn feed_one_payload(
             _ => return None,
         };
         let envelope = i2pr_proto::decode_i2cp_data_body(body).ok()?;
+        if envelope.protocol != i2pr_proto::streaming::STREAMING_PROTOCOL_NUMBER {
+            return None;
+        }
         i2pr_proto::streaming::peek_streaming_header(&envelope.payload).ok()
     })();
     let target_streaming: &mut StreamingManager = match (
@@ -584,21 +585,22 @@ fn feed_one_payload(
             let is_syn_response = flags_bits & i2pr_proto::streaming::FLAG_SYNCHRONIZE != 0
                 && peek.send_stream_id != 0
                 && peek.receive_stream_id != 0;
-            if is_syn_response {
-                canonical
-            } else if flags_bits & i2pr_proto::streaming::FLAG_SYNCHRONIZE != 0 {
-                // Initial SYN (send_stream_id == 0) always lands on
-                // the receiver mirror where listeners are bound.
-                receiver.streaming
-            } else if canonical.lookup_outbound(peek.receive_stream_id).is_some()
-                || canonical.lookup_outbound(peek.send_stream_id).is_some()
+            if flags_bits & i2pr_proto::streaming::FLAG_SYNCHRONIZE != 0 && peek.send_stream_id == 0
             {
-                // Established data from the peer that originated the
-                // connection: the receiver mirror does not own this
-                // stream id, the canonical outbound manager does.
-                canonical
-            } else {
                 receiver.streaming
+            } else {
+                let local_id = peek.send_stream_id;
+                let mirror_owns = receiver.streaming.lookup_inbound(local_id).is_some()
+                    || receiver.streaming.lookup_outbound(local_id).is_some();
+                let canonical_owns = canonical.lookup_inbound(local_id).is_some()
+                    || canonical.lookup_outbound(local_id).is_some();
+                match (mirror_owns, canonical_owns) {
+                    (true, true) => return Err(LocalDeliveryError::AmbiguousStreamOwner),
+                    (true, false) => receiver.streaming,
+                    (false, true) => canonical,
+                    (false, false) if is_syn_response => canonical,
+                    (false, false) => receiver.streaming,
+                }
             }
         }
         _ => receiver.streaming,
@@ -1238,6 +1240,195 @@ mod tests {
         assert_eq!(first.len(), 2, "both bundled payloads feed datagrams");
         assert_eq!(first[0].payload, b"batched-first-payload");
         assert_eq!(first[1].payload, b"batched-second-payload");
+    }
+
+    #[test]
+    fn local_stream_dispatch_uses_only_local_send_id_and_streaming_protocol() {
+        use crate::streaming::manager::{
+            ConnectOutcome, DEFAULT_ADVERTISED_MAX_PAYLOAD, RemoteDestination,
+        };
+        let mut sender = Fixture::new(0x4874);
+        let mut receiver = Fixture::new(0x4875);
+        let mut rng = ChaCha8Rng::seed_from_u64(0x4876);
+        let remote_for = |fixture: &Fixture| RemoteDestination {
+            destination_hash: fixture.hash_bytes(),
+            signing_public_key: fixture.identity.destination().signing_key().clone(),
+            static_public_key: fixture.identity.static_public_bytes(),
+        };
+        let sender_ref = remote_for(&sender);
+        let receiver_ref = remote_for(&receiver);
+        let (mut canonical, mirror) = StreamingManager::new_paired(StreamingConfig::balanced());
+        receiver.streaming = mirror;
+        receiver.streaming.listen(0).unwrap();
+
+        let open = |manager: &mut StreamingManager,
+                    identity: &DestinationIdentity,
+                    remote: &RemoteDestination,
+                    rng: &mut ChaCha8Rng| {
+            let ConnectOutcome::SynSent {
+                connection_id,
+                receive_stream_id,
+                ..
+            } = manager
+                .connect(
+                    identity,
+                    remote,
+                    0,
+                    0,
+                    DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                    NOW_MS,
+                    rng,
+                )
+                .unwrap()
+            else {
+                panic!("SYN")
+            };
+            (connection_id, receive_stream_id)
+        };
+        let (_, canonical_local) = open(&mut canonical, &receiver.identity, &sender_ref, &mut rng);
+        let (sender_id, peer_receive) = open(
+            &mut sender.streaming,
+            &sender.identity,
+            &receiver_ref,
+            &mut rng,
+        );
+        assert_eq!(
+            canonical_local, peer_receive,
+            "unrelated peer receive ID aliases canonical local ID"
+        );
+        let syn = sender.streaming.drain_outbound().pop().unwrap();
+        let decode = |request: &TransportSendRequest| {
+            i2pr_proto::streaming::decode_client_payload(
+                &request.application_payload,
+                i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+            )
+            .unwrap()
+        };
+        let feed = |request: &TransportSendRequest,
+                    sender: &mut Fixture,
+                    receiver: &mut Fixture,
+                    canonical: &mut StreamingManager| {
+            let envelope = decode(request);
+            let body = i2pr_proto::encode_i2cp_data_body(
+                envelope.source_port,
+                envelope.destination_port,
+                envelope.protocol,
+                &envelope.payload,
+            )
+            .unwrap();
+            let inner = I2npMessage::new_short_transport(
+                1,
+                NOW_SECONDS + 60,
+                I2npBody::Data(i2pr_proto::OpaqueMessageBody {
+                    payload: i2pr_proto::DeferredPayload::new(body, MAX_I2NP_PAYLOAD_SIZE).unwrap(),
+                }),
+            )
+            .unwrap()
+            .encode_short_transport_to_vec(MAX_I2NP_PAYLOAD_SIZE)
+            .unwrap();
+            let from = sender.hash_bytes();
+            let to = receiver.hash_bytes();
+            let sender_inputs = LocalDeliverySender {
+                identity: &sender.identity,
+                routing: &mut sender.routing,
+                session: &mut sender.session,
+                outbound: &sender.outbound_role,
+                local_lease_set2: &sender.lease_set2,
+                now_seconds: NOW_SECONDS,
+                now_ms: NOW_MS,
+            };
+            let mut receiver_inputs = LocalDeliveryReceiver {
+                identity: &receiver.identity,
+                dispatcher: &mut receiver.dispatcher,
+                session: &mut receiver.session,
+                routing: &mut receiver.routing,
+                streaming: &mut receiver.streaming,
+                datagrams: &mut receiver.datagrams,
+                canonical_streaming: Some(canonical),
+                lease_set2_store: &mut receiver.lease_store,
+                now_seconds: NOW_SECONDS,
+            };
+            feed_one_payload(inner, &sender_inputs, &mut receiver_inputs, from, to)
+        };
+        assert!(matches!(
+            feed(&syn, &mut sender, &mut receiver, &mut canonical),
+            Ok(FedPayload::Streaming(_))
+        ));
+        let accepted = receiver.streaming.accept(0, NOW_MS).unwrap();
+        let mirror_local = receiver
+            .streaming
+            .get_connection(accepted)
+            .unwrap()
+            .local_stream_id();
+        assert_ne!(mirror_local, canonical_local);
+        let synack = receiver
+            .streaming
+            .accept_inbound_syn(
+                &receiver.identity,
+                &sender_ref,
+                accepted,
+                0,
+                0,
+                DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                NOW_MS,
+                &mut rng,
+            )
+            .unwrap();
+        let decoded = decode(&synack);
+        sender
+            .streaming
+            .process_inbound_packet(
+                &decoded.payload,
+                &receiver_ref.destination_hash,
+                &sender.identity,
+                0,
+                0,
+                NOW_MS,
+            )
+            .unwrap();
+        let data = sender
+            .streaming
+            .send_data(
+                sender_id,
+                &sender.identity,
+                &receiver_ref,
+                0,
+                0,
+                b"mirror data",
+                NOW_MS,
+            )
+            .unwrap();
+        assert!(matches!(
+            feed(&data, &mut sender, &mut receiver, &mut canonical),
+            Ok(FedPayload::Streaming(_))
+        ));
+        assert_eq!(
+            receiver.streaming.drain_delivered_for(accepted)[0].bytes,
+            b"mirror data"
+        );
+        assert_eq!(canonical.data_packet_ingress().observed, 0);
+
+        // Deliberately inject a legacy independent owner claiming the mirror's
+        // active ID. Streaming rejects, but raw datagram payload is not peeked.
+        let mut ambiguous = StreamingManager::new(StreamingConfig::balanced());
+        for _ in 0..2 {
+            open(&mut ambiguous, &receiver.identity, &sender_ref, &mut rng);
+        }
+        assert!(ambiguous.lookup_outbound(mirror_local).is_some());
+        assert!(matches!(
+            feed(&data, &mut sender, &mut receiver, &mut ambiguous),
+            Err(LocalDeliveryError::AmbiguousStreamOwner)
+        ));
+        let decoded = decode(&data);
+        let datagram = request_to(receiver_ref.destination_hash, &decoded.payload);
+        assert!(matches!(
+            feed(&datagram, &mut sender, &mut receiver, &mut ambiguous),
+            Ok(FedPayload::Datagram)
+        ));
+        assert_eq!(
+            receiver.datagrams.drain_received()[0].payload,
+            decoded.payload
+        );
     }
 
     #[test]
