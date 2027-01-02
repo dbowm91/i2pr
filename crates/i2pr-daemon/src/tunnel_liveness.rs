@@ -71,11 +71,9 @@ pub const LIVENESS_RESPONSE_TIMEOUT_MS: u64 = 60_000;
 /// The first identifier the scheduler hands to a probe.
 ///
 /// The identifier is the value the remote echoes in the
-/// `DeliveryStatus` body, so it shares its space with every other
-/// `DeliveryStatus` correlation token on the router. The NetDB
-/// publication reply tokens are a monotonic counter that starts at
-/// one, so the liveness probes take the *high* half of the `u32`
-/// range and the two spaces cannot overlap.
+/// `DeliveryStatus` body. Local tunneled LS2 publication reply tokens
+/// use the low half of the `u32` range; direct RouterInfo and received
+/// remote tokens are handled by separate authorities.
 pub const LIVENESS_PROBE_MESSAGE_ID_BASE: u32 = 0x8000_0000;
 /// Bounded consecutive-failure threshold before the scheduler
 /// asks the coordinator to remove the affected pair.

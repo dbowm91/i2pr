@@ -464,11 +464,54 @@ struct PendingLeaseLookup {
     last_floodfill: Option<RouterHash>,
 }
 
+/// The installed local endpoint corresponding to a signed lease's gateway route.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct LocalPublicationReplyRole {
+    destination: i2pr_client::DestinationId,
+    local_receive: i2pr_tunnel::identity::TunnelId,
+    slot: i2pr_tunnel::pool::TunnelSlot,
+    gateway_router: Hash,
+    gateway_receive: i2pr_tunnel::identity::TunnelId,
+}
+
+impl LocalPublicationReplyRole {
+    pub(crate) fn from_installed(
+        registry: &DataPlaneRegistry,
+        local_receive: i2pr_tunnel::identity::TunnelId,
+        destination: i2pr_client::DestinationId,
+        now_ms: u64,
+    ) -> Option<Self> {
+        if !registry.inbound(local_receive)?.is_usable(now_ms) {
+            return None;
+        }
+        let route = registry.inbound_gateway_route(local_receive)?;
+        let slot = registry.inbound_slot(local_receive)?;
+        (route.local_receive_tunnel == local_receive
+            && route.gateway_receive_tunnel != local_receive)
+            .then_some(Self {
+                destination,
+                local_receive,
+                slot,
+                gateway_router: route.gateway_router,
+                gateway_receive: route.gateway_receive_tunnel,
+            })
+    }
+
+    pub(crate) fn belongs_to(self, destination: i2pr_client::DestinationId) -> bool {
+        self.destination == destination
+    }
+
+    pub(crate) fn matches_signed_lease(self, gateway_receive: u32, gateway_router: Hash) -> bool {
+        self.gateway_receive.get() == gateway_receive && self.gateway_router == gateway_router
+    }
+}
+
 /// One pending local LeaseSet2 publication tracked by the coordinator.
 #[derive(Clone, Debug)]
 struct PendingLeasePublication {
     intent: PublicationIntent,
     message_id: u32,
+    reply_role: Option<LocalPublicationReplyRole>,
     /// The destination the publication belongs to. The
     /// ledger is keyed by destination, so the acknowledgement can be
     /// attributed without re-deriving it from the request id.
@@ -1866,6 +1909,7 @@ impl DestinationTunnelCoordinator {
                     store_message,
                 },
                 message_id: 0,
+                reply_role: None,
                 destination: None,
                 sent_at_ms: None,
                 published_seconds: 0,
@@ -1899,6 +1943,7 @@ impl DestinationTunnelCoordinator {
             PendingLeasePublication {
                 intent: PublicationIntent::Reserved,
                 message_id: 0,
+                reply_role: None,
                 destination: None,
                 sent_at_ms: None,
                 published_seconds: 0,
@@ -1909,6 +1954,50 @@ impl DestinationTunnelCoordinator {
         );
         self.counters.publications_started = self.counters.publications_started.saturating_add(1);
         Ok(request_id)
+    }
+
+    /// Reserve a local tunneled publication token before any transport admission.
+    /// Only this local producer uses the low half; arbitrary received remote tokens
+    /// and direct RouterInfo publication tokens retain their protocol meaning.
+    pub(crate) fn reserve_local_ls2_reply<R: CryptoRng + RngCore>(
+        &mut self,
+        request_id: u64,
+        role: LocalPublicationReplyRole,
+        rng: &mut R,
+    ) -> Result<u32, DestinationTunnelError> {
+        let pending = self
+            .publications
+            .get(&request_id)
+            .ok_or(DestinationTunnelError::UnknownPublication)?;
+        if !matches!(pending.intent, PublicationIntent::Reserved) || pending.message_id != 0 {
+            return Err(DestinationTunnelError::Publication(
+                "publication token already reserved".to_owned(),
+            ));
+        }
+        let token = (0..32)
+            .find_map(|_| {
+                let candidate =
+                    rng.next_u32() & (crate::tunnel_liveness::LIVENESS_PROBE_MESSAGE_ID_BASE - 1);
+                (candidate != 0
+                    && !self
+                        .publications
+                        .values()
+                        .any(|entry| entry.message_id == candidate))
+                .then_some(candidate)
+            })
+            .ok_or_else(|| {
+                DestinationTunnelError::Publication(
+                    "publication reply token allocation exhausted".to_owned(),
+                )
+            })?;
+        let pending = self
+            .publications
+            .get_mut(&request_id)
+            .ok_or(DestinationTunnelError::UnknownPublication)?;
+        pending.message_id = token;
+        pending.reply_role = Some(role);
+        pending.destination = Some(role.destination);
+        Ok(token)
     }
 
     /// Attaches a composed store record and its publication target to
@@ -1951,6 +2040,16 @@ impl DestinationTunnelCoordinator {
             ));
         }
         if let Some(entry) = self.publications.get_mut(&request_id) {
+            if let Some(role) = entry.reply_role
+                && (!matches!(entry.intent, PublicationIntent::Reserved)
+                    || store_message.reply_token != entry.message_id
+                    || !matches!((store_message.reply_tunnel_id, store_message.reply_gateway),
+                        (Some(receive), Some(gateway)) if role.matches_signed_lease(receive, gateway)))
+            {
+                return Err(DestinationTunnelError::Publication(
+                    "publication record does not match its reserved reply".to_owned(),
+                ));
+            }
             entry.intent = PublicationIntent::Composed {
                 floodfill,
                 store_message,
@@ -2033,6 +2132,11 @@ impl DestinationTunnelCoordinator {
             ));
         }
         if let Some(entry) = self.publications.get_mut(&request_id) {
+            if entry.reply_role.is_some() {
+                return Err(DestinationTunnelError::Publication(
+                    "local reserved token requires its bound admission path".to_owned(),
+                ));
+            }
             entry.message_id = message_id;
         }
         let proof = crate::netdb_tunnels::PublicationPathProof {
@@ -2044,9 +2148,8 @@ impl DestinationTunnelCoordinator {
         Ok((dispatch, proof))
     }
 
-    /// Correlates a `DeliveryStatus` reply with a tracked local
-    /// LeaseSet2 publication. A mismatched token is a typed rejection;
-    /// only protocol-derived acknowledgement completes the row.
+    /// Diagnostic tunnel-composition seam. A mismatched token or
+    /// production bound reservation is rejected.
     ///
     /// The correlated status is attributed to the
     /// inbound tunnel it arrived on. That is the whole point of the
@@ -2063,7 +2166,10 @@ impl DestinationTunnelCoordinator {
             .publications
             .iter()
             .find_map(|(id, pending)| {
-                if pending.message_id == message_id && message_id != 0 {
+                if pending.reply_role.is_none()
+                    && pending.message_id == message_id
+                    && message_id != 0
+                {
                     Some(*id)
                 } else {
                     None
@@ -2072,6 +2178,41 @@ impl DestinationTunnelCoordinator {
             .ok_or_else(|| {
                 DestinationTunnelError::Publication("delivery status token mismatch".to_owned())
             })?;
+        self.finish_ls2_publication_ack(matched, message_id, inbound_tunnel_id)
+    }
+
+    /// Production receipt: a matching nonzero token, the exact current local
+    /// role and successful transport admission are all required.
+    pub(crate) fn correlate_local_ls2_publication_status(
+        &mut self,
+        message_id: u32,
+        current_role: LocalPublicationReplyRole,
+    ) -> Result<PublicationAcknowledgement, DestinationTunnelError> {
+        let matched = self
+            .publications
+            .iter()
+            .find_map(|(id, pending)| {
+                (message_id != 0
+                    && message_id < crate::tunnel_liveness::LIVENESS_PROBE_MESSAGE_ID_BASE
+                    && pending.message_id == message_id
+                    && pending.sent_at_ms.is_some()
+                    && pending.reply_role == Some(current_role))
+                .then_some(*id)
+            })
+            .ok_or_else(|| {
+                DestinationTunnelError::Publication(
+                    "delivery status token or role mismatch".to_owned(),
+                )
+            })?;
+        self.finish_ls2_publication_ack(matched, message_id, current_role.local_receive.get())
+    }
+
+    fn finish_ls2_publication_ack(
+        &mut self,
+        matched: u64,
+        message_id: u32,
+        inbound_tunnel_id: u32,
+    ) -> Result<PublicationAcknowledgement, DestinationTunnelError> {
         let pending = self
             .publications
             .remove(&matched)
@@ -2170,6 +2311,16 @@ impl DestinationTunnelCoordinator {
         let Some(pending) = self.publications.get_mut(&request_id) else {
             return Err(DestinationTunnelError::UnknownPublication);
         };
+        if pending.reply_role.is_some_and(|role| {
+            role.destination != destination
+                || pending.message_id != message_id
+                || pending.sent_at_ms.is_some()
+                || !matches!(pending.intent, PublicationIntent::Composed { .. })
+        }) {
+            return Err(DestinationTunnelError::Publication(
+                "publication admission does not match its reserved reply".to_owned(),
+            ));
+        }
         pending.message_id = message_id;
         pending.destination = Some(destination);
         pending.sent_at_ms = Some(now_ms);
