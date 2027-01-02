@@ -544,11 +544,10 @@ async fn a_record_whose_ntcp2_address_names_another_endpoint_is_still_refused() 
         now + 1_000,
         Some(OTHER_NTCP2_ENDPOINT),
         scope,
-    )
-    .expect("re-dated record");
-    assert_ne!(
-        fresh, record,
-        "the re-dated record must differ from the installed one"
+    );
+    assert!(
+        fresh.is_none(),
+        "a refused redate must not escape as a publication candidate"
     );
     assert_eq!(
         fixture.handle.service().installed_local_router_info(),
@@ -556,5 +555,32 @@ async fn a_record_whose_ntcp2_address_names_another_endpoint_is_still_refused() 
         "a record naming another endpoint must not be installed"
     );
 
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_failed_redate_does_not_fall_back_to_the_installed_record() {
+    let fixture = Fixture::start().await;
+    let now = wall_ms();
+    let scope = i2pr_runtime::Ntcp2DialScope::Loopback;
+    let record = fixture.dual_transport_record(NTCP2_ENDPOINT, now);
+    let service = fixture.handle.service();
+    service
+        .install_scoped_dual_router_info(record.clone(), now, NTCP2_ENDPOINT, scope)
+        .expect("initial scoped dual record");
+    let generation = service.local_router_info_generation();
+    let other = RouterIdentityBundle::generate(&mut OsRng).expect("independent wrong signer");
+    assert!(
+        refresh_local_router_info_record(
+            &other,
+            &fixture.handle.publication_handle(),
+            now + 1_000,
+            Some(NTCP2_ENDPOINT),
+            scope,
+        )
+        .is_none()
+    );
+    assert_eq!(service.installed_local_router_info(), Some(record));
+    assert_eq!(service.local_router_info_generation(), generation);
     fixture.shutdown().await;
 }
