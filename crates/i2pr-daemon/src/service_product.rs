@@ -4402,6 +4402,9 @@ impl ServiceProduct {
         self.inner
             .coordinator
             .remove_exploratory_pair(outbound_slot, inbound_slot);
+        if !self.inner.lifecycle.admission_open() {
+            return;
+        }
         let Some(peer_hash) = peer else {
             return;
         };
@@ -4430,6 +4433,9 @@ impl ServiceProduct {
         // Both directions of the pair share one peer, so the same
         // public peer material serves the replacement tunnels.
         for direction in [BuildDirection::Outbound, BuildDirection::Inbound] {
+            if !self.inner.lifecycle.admission_open() {
+                return;
+            }
             if let Err(error) = self.inner.coordinator.rebuild_exploratory(
                 direction,
                 peer,
