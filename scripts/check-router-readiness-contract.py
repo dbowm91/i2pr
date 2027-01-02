@@ -65,11 +65,16 @@ def source_controls() -> dict[str, tuple[str, str]]:
             "SSU2 publication config negative test must remain": ("config", "fn ssu2_advertise_and_introducer_are_rejected()"),
             "SSU2 non-loopback bind must require the named private profile and RFC1918 IPv4": ("config", "if !private_lan || !is_private_ipv4 {"),
             "SSU2 non-loopback config negative test must remain": ("config", "fn ssu2_bind_fields_reject_non_loopback_and_wrong_family()"),
-            # Plan 496 widened the set of *named* qualification profiles from one
-            # to two. The invariant is preserved and strengthened: an enabled
-            # NTCP2 transport still requires an explicit named profile, and each
-            # named profile has its own address rule pinned below.
-            "enabled NTCP2 must require an explicit named qualification profile": ("config", "enabled NTCP2 requires the explicit controlled_loopback or private_lan_qualification profile"),
+            # Listener-free initiator_only is a named profile, not permission
+            # to activate an unspecified profile. Pin the actual refusal
+            # branch and allowlist, including the normalized activation gate.
+            "enabled NTCP2 must require an explicit named qualification profile": ("config", '(true, _) => {\n            return Err(ConfigError::Semantic {\n                field: "transport.ntcp2.qualification_profile",\n                reason: "enabled NTCP2 requires the explicit controlled_loopback, private_lan_qualification, or initiator_only profile",\n            });\n        }'),
+            "NTCP2 must opt into a named supported profile": ("config", '(true, "controlled_loopback") => Ntcp2QualificationProfile::ControlledLoopback,\n        (true, "private_lan_qualification") => Ntcp2QualificationProfile::PrivateLanQualification,\n        (true, "initiator_only") => Ntcp2QualificationProfile::InitiatorOnly,'),
+            "NTCP2 without an explicit profile must be rejected after normalization": ("ntcp2_activation", "Ntcp2QualificationProfile::Disabled => {\n            return Err(Ntcp2ActivationRefusal::NoExplicitProfile);\n        }"),
+            "enabled NTCP2 without a named profile config test must remain": ("config", "fn explicit_ntcp2_enabled_true_is_rejected()"),
+            "initiator-only NTCP2 config must refuse listener and endpoint authority": ("config", 'for (present, field) in [\n            (raw.bind_address.is_some(), "transport.ntcp2.bind_address"),\n            (raw.listen_port.is_some(), "transport.ntcp2.listen_port"),\n            (raw.public_bind, "transport.ntcp2.public_bind"),\n            (\n                raw.publish_bound_address,\n                "transport.ntcp2.publish_bound_address",\n            ),\n        ] {\n            if present {\n                return Err(ConfigError::Semantic {\n                    field,\n                    reason: "initiator_only does not own a listener or an advertised NTCP2 endpoint",\n                });'),
+            "normalized initiator-only NTCP2 must refuse listener authority": ("ntcp2_activation", "Ntcp2QualificationProfile::InitiatorOnly => {\n            if config.public_bind\n                || config.listen_port != 0\n                || config.bind_address != IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)\n            {\n                return Err(Ntcp2ActivationRefusal::InitiatorOnlyListener);"),
+            "initiator-only NTCP2 must independently refuse publication": ("ntcp2_activation", "if config.qualification_profile == Ntcp2QualificationProfile::InitiatorOnly\n        && config.publish_bound_address\n    {\n        return Err(Ntcp2ActivationRefusal::InitiatorOnlyListener);"),
             "controlled NTCP2 bind must require a loopback IP": ("config", "controlled_loopback requires a loopback address"),
             "controlled NTCP2 bind must require a fixed nonprivileged port": ("config", "controlled_loopback requires an explicit non-privileged port"),
             "controlled NTCP2 network ID must fit the handshake field": ("config", "controlled NTCP2 requires a network ID representable by the handshake"),
