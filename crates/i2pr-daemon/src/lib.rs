@@ -1039,16 +1039,12 @@ fn build_daemon_graph_inner(
     if inspection.publish_bans(bans.attested()).is_err() {
         tracing::warn!("ban attestation rejected");
     }
-    if inspection
-        .publish_netdb(
-            Vec::new(),
-            Vec::new(),
-            crate::i2pcontrol_inspection::FloodfillMode::Disabled,
-        )
-        .is_err()
-    {
-        tracing::warn!("netdb attestation rejected");
+    // Read known peers directly from the validated store. The transport
+    // owners do not yet provide a complete, lossless active-peer aggregate.
+    if let Some(bootstrap) = bootstrap.as_ref() {
+        inspection.publish_known_netdb_owner(Arc::clone(bootstrap));
     }
+    inspection.publish_netdb_floodfill_mode(crate::i2pcontrol_inspection::FloodfillMode::Disabled);
     if inspection
         .publish_transport(Vec::new(), Vec::new(), "loopback-only", Vec::new())
         .is_err()

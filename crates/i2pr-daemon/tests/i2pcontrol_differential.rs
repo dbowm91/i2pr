@@ -289,6 +289,17 @@ const GAPPED: [(&str, Option<&str>); 11] = [
     ("i2p.router.addressbook.config", None),
 ];
 
+// The local graph-only corpus has no Bootstrap or complete transport owner.
+// These rows must gap; the external donor corpus retains its original set.
+const UNPUBLISHED_PEERS: [(&str, Option<&str>); 6] = [
+    ("i2p.router.netdb.peers.list", Some("295")),
+    ("i2p.router.netdb.activepeers.info", Some("322")),
+    ("i2p.router.netdb.peers.info", Some("322")),
+    ("i2p.router.netdb.activepeers.stats", Some("322")),
+    ("i2p.router.netdb.peers", Some("295")),
+    ("i2p.router.netdb.activepeers.list", Some("295")),
+];
+
 /// Runs the corpus against one target and returns
 /// `(answered, gapped, errors, shape_hash)`.
 async fn run_corpus(
@@ -305,7 +316,10 @@ async fn run_corpus(
     // One batched RouterInfo request over every answerable selector.
     let mut params = serde_json::Map::new();
     params.insert("Token".to_owned(), serde_json::Value::String(token.clone()));
-    for selector in ANSWERABLE {
+    for selector in ANSWERABLE
+        .into_iter()
+        .filter(|selector| !strict || !UNPUBLISHED_PEERS.iter().any(|(gap, _)| gap == selector))
+    {
         params.insert(selector.to_owned(), serde_json::Value::Null);
     }
     let (_, response) = post_json(
@@ -320,7 +334,10 @@ async fn run_corpus(
     .await;
     let result = &response["result"];
     assert!(result.is_object(), "answerable subset answers: {response}");
-    for selector in ANSWERABLE {
+    for selector in ANSWERABLE
+        .into_iter()
+        .filter(|selector| !strict || !UNPUBLISHED_PEERS.iter().any(|(gap, _)| gap == selector))
+    {
         assert!(
             result.get(selector).is_some(),
             "missing row {selector}: {result}"
@@ -337,7 +354,10 @@ async fn run_corpus(
     }
 
     // Each unowned selector fails its own request with its plan marker.
-    for (selector, plan) in GAPPED {
+    for (selector, plan) in GAPPED
+        .into_iter()
+        .chain(UNPUBLISHED_PEERS.into_iter().filter(|_| strict))
+    {
         let (_, response) = post_json(
             address,
             &serde_json::json!({
@@ -561,10 +581,10 @@ async fn differential_corpus_against_production_composition() {
         tokio::task::yield_now().await;
     }
     let (answered, gapped, errors, shape) = run_corpus(address, TEST_PASSWORD, true).await;
-    assert_eq!(answered, 30, "24 canonical rows + 6 services answer");
+    assert_eq!(answered, 24, "18 canonical rows + 6 services answer");
     assert_eq!(
-        gapped, 11,
-        "news + 2 unsampled transport totals + 2 unobserved build ratios + 6 address-book rows gap"
+        gapped, 17,
+        "news + 2 unsampled transport totals + 2 unobserved build ratios + 6 address-book rows + 6 unpublished peer rows gap"
     );
     assert_eq!(
         errors, 4,
