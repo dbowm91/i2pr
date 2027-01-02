@@ -173,7 +173,7 @@ fn listener_report(config: &Config) -> Vec<ListenerHealth> {
         },
         ListenerHealth {
             label: "ntcp2",
-            enabled: config.transport.ntcp2.enabled,
+            enabled: config.transport.ntcp2.listener_endpoint().is_some(),
             loopback: config.transport.ntcp2.bind_address.is_loopback(),
         },
         ListenerHealth {

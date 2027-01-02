@@ -1657,6 +1657,7 @@ pub(crate) struct Ntcp2RouterDeliveryRegistry {
     links: Arc<Mutex<HashMap<(PeerId, LinkId), Ntcp2RouterLinkRoute>>>,
     pending_lookups: Arc<Mutex<PendingLookupMap>>,
     dial_requests: Arc<Mutex<Option<tokio::sync::mpsc::Sender<PeerId>>>>,
+    dial_admission: Option<Arc<AtomicBool>>,
     peer_state: Arc<Mutex<HashMap<PeerId, PeerNtcp2DeliveryState>>>,
 }
 
@@ -1681,6 +1682,25 @@ impl Ntcp2RouterDeliveryRegistry {
         Self {
             lookup_owner,
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_dial_admission(mut self, admission: Arc<AtomicBool>) -> Self {
+        self.dial_admission = Some(admission);
+        self
+    }
+
+    fn outbound_dial_admitted(&self) -> bool {
+        self.dial_admission
+            .as_ref()
+            .is_none_or(|admission| admission.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn cancel_outbound_dial(&self, peer: PeerId) {
+        if let Ok(mut peers) = self.peer_state.lock()
+            && let Some(state) = peers.get_mut(&peer)
+        {
+            state.ntcp2_dial_pending = false;
         }
     }
 
@@ -1774,6 +1794,10 @@ impl Ntcp2RouterDeliveryRegistry {
     /// may coalesce by rejecting overflow; callers still receive the original
     /// `NoActiveSession` result and can retry after link establishment.
     pub(crate) fn request_outbound_dial(&self, peer: PeerId) -> bool {
+        if !self.outbound_dial_admitted() {
+            self.cancel_outbound_dial(peer);
+            return false;
+        }
         let Ok(requests) = self.dial_requests.lock() else {
             return false;
         };
@@ -1861,7 +1885,7 @@ impl Ntcp2RouterDeliveryRegistry {
         link_id: LinkId,
         sender: tokio::sync::mpsc::Sender<Ntcp2RouterDeliveryMessage>,
     ) -> bool {
-        self.register_link(peer, link_id, sender, true)
+        self.outbound_dial_admitted() && self.register_link(peer, link_id, sender, true)
     }
 
     fn register_link(
@@ -3119,6 +3143,28 @@ pub fn generate_public_path_ntcp2_session_router_info(
         return Err(Ssu2ServiceError::InvalidIdentity);
     }
     Ok(encoded)
+}
+
+/// Static-only NTCP2 address from independently loaded identity-bound material.
+pub(crate) fn static_only_ntcp2_address(
+    transport: &Ntcp2TransportIdentityMaterial,
+    now_ms: u64,
+) -> Result<RouterAddress, Ssu2ServiceError> {
+    let options = Mapping::from_entries(vec![
+        (
+            "s".to_owned(),
+            i2p_b64_encode(&transport.transport().key().public_bytes()),
+        ),
+        ("v".to_owned(), "2".to_owned()),
+    ])
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    RouterAddress::new(
+        14,
+        Date::from_millis(now_ms.saturating_add(86_400_000)),
+        "NTCP2".to_owned(),
+        options,
+    )
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)
 }
 
 /// Builds one signed RouterInfo for the explicit dual-transport loopback
@@ -5072,7 +5118,9 @@ mod tests {
             .expect("controlled SSU2 identity");
         let runtime = Ssu2RuntimeService::new(Ssu2RuntimeConfig::default(), identity)
             .expect("runtime-neutral SSU2 service");
-        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        let registry = Ntcp2RouterDeliveryRegistry::default()
+            .with_dial_admission(lifecycle.admit_new_sessions_flag());
         let (dial_sender, mut dial_receiver) = tokio::sync::mpsc::channel(1);
         assert!(registry.attach_dial_request_sender(dial_sender));
         let delivery = RouterDeliveryService::new(runtime);
@@ -5106,6 +5154,24 @@ mod tests {
             "a subsequent product request uses the newly admitted route"
         );
         assert!(dial_receiver.try_recv().is_err());
+        assert!(receiver.recv().await.is_some());
+
+        let pending_peer = PeerId::from_hash(Hash::from_bytes([0x4b; 32]));
+        assert!(registry.set_ntcp2_dial_pending(pending_peer, true));
+        lifecycle.request_graceful();
+        assert!(!registry.request_outbound_dial(pending_peer));
+        assert!(!registry.ntcp2_dial_pending(pending_peer));
+        assert!(!registry.ntcp2_dial_failed(pending_peer));
+        assert!(dial_receiver.try_recv().is_err());
+        let (denied, _denied_rx) = tokio::sync::mpsc::channel(1);
+        assert!(!registry.register_outbound(pending_peer, LinkId::new(23).unwrap(), denied));
+        assert_eq!(
+            delivery.deliver_with_transport(send(), &cancellation),
+            (
+                RouterDeliveryOutcome::Accepted,
+                Some(RouterDeliveryTransport::Ntcp2(link_id))
+            ),
+        );
         assert!(receiver.recv().await.is_some());
     }
 
@@ -5240,21 +5306,7 @@ mod tests {
         if transport.router_hash() != hash.as_bytes() {
             return Err(Ssu2ServiceError::InvalidIdentity);
         }
-        let options = Mapping::from_entries(vec![
-            (
-                "s".to_owned(),
-                i2p_b64_encode(&transport.transport().key().public_bytes()),
-            ),
-            ("v".to_owned(), "2".to_owned()),
-        ])
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-        let address = RouterAddress::new(
-            14,
-            Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
-            "NTCP2".to_owned(),
-            options,
-        )
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+        let address = static_only_ntcp2_address(transport, wall_secs().saturating_mul(1000))?;
         let router_options = Mapping::from_entries(vec![
             (
                 "router.version".to_owned(),
@@ -5465,7 +5517,7 @@ mod tests {
         let ssu_token = CancellationToken::new();
         let ssu_scope =
             ChildScope::for_test(&ssu_token, i2pr_runtime::ChildFailurePolicy::FailParent);
-        let ssu_handle = ssu_service
+        let mut ssu_handle = ssu_service
             .start(&ssu_scope, &crate::config::Ssu2Config { port: 0, ..config })
             .await
             .expect("actual loopback UDP owner");
@@ -5572,6 +5624,16 @@ mod tests {
         let wrong_static =
             X25519PrivateKey::from_bytes(*material_b.transport().key().secret_bytes());
         let service = ssu_service.service();
+        let (committed_tx, committed_rx) =
+            tokio::sync::watch::channel(Some(service.committed_router_info()));
+        let reader = crate::ntcp2_committed::CommittedNtcp2Reader {
+            owner: committed_rx,
+            router_hash: hash_a,
+            static_public: own_static.public_bytes(),
+            endpoint: None,
+            iv: None,
+        };
+        assert!(reader.current().is_none(), "only the SSU2 record committed");
         let install = |bytes: Vec<u8>, owner: Hash, key: &X25519PrivateKey, expected: u64| {
             service.install_unpublished_ntcp2_router_info(bytes, now_ms, owner, key, expected)
         };
@@ -5805,7 +5867,7 @@ mod tests {
             ),
             invalid
         );
-        assert_eq!(service.installed_local_router_info(), Some(before));
+        assert_eq!(service.installed_local_router_info(), Some(before.clone()));
         assert_eq!(service.local_router_info_generation(), generation);
         install(candidate_bytes.clone(), owner_hash, &own_static, generation)
             .expect("explicit pinned authority installs");
@@ -5817,6 +5879,26 @@ mod tests {
         assert_eq!(
             install(candidate_bytes.clone(), owner_hash, &own_static, generation),
             invalid
+        );
+        assert_eq!(service.local_router_info_generation(), generation + 1);
+
+        let admitted = reader
+            .current()
+            .expect("dual owner committed static-only record");
+        assert_eq!(admitted.encoded.as_ref(), &candidate_bytes);
+        assert!(reader.still_current(&admitted));
+        let foreign = crate::ntcp2_committed::CommittedNtcp2Reader {
+            static_public: wrong_static.public_bytes(),
+            ..reader.clone()
+        };
+        assert!(foreign.current().is_none());
+
+        // The original admitted SSU2-only record cannot silently withdraw
+        // the pinned composition through the ordinary refresh authority.
+        assert_eq!(service.install_local_router_info(rebuilt, now_ms), invalid);
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(candidate_bytes.clone())
         );
         assert_eq!(service.local_router_info_generation(), generation + 1);
 
@@ -6011,6 +6093,147 @@ mod tests {
         assert_eq!(service.local_router_info_generation(), generation + 2);
         let committed = service.installed_local_router_info().unwrap();
         assert!(committed == next_a || committed == next_b);
+        assert!(!reader.still_current(&admitted));
+        assert_eq!(reader.current().unwrap().encoded.as_ref(), &committed);
+
+        // Only the bound owner, not the cloneable publication service, can
+        // suppress the SSU2 host while preserving the admitted static pin.
+        let previous =
+            RouterInfo::decode(&committed, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES).unwrap();
+        let suppressed_address = |caps: &str| {
+            let source = &previous.addresses()[0];
+            let mut options = source
+                .options()
+                .entries()
+                .iter()
+                .filter(|entry| !matches!(entry.key(), "host" | "caps"))
+                .map(|entry| (entry.key().to_owned(), entry.value().to_owned()))
+                .collect::<Vec<_>>();
+            options.push(("caps".to_owned(), caps.to_owned()));
+            RouterAddress::new(
+                source.cost(),
+                source.expiration(),
+                "SSU2".to_owned(),
+                Mapping::from_entries(options).unwrap(),
+            )
+            .unwrap()
+        };
+        let successor_date = Date::from_millis(previous.published().as_millis() + 1);
+        let successor = |bundle: &RouterIdentityBundle, address: RouterAddress, date: Date| {
+            bundle
+                .sign_router_info(
+                    date,
+                    vec![address, previous.addresses()[1].clone()],
+                    previous.peers().to_vec(),
+                    previous.options().clone(),
+                )
+                .unwrap()
+                .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+                .unwrap()
+        };
+        let hostless = successor(&bundle_a, suppressed_address("4"), successor_date);
+        let unchanged = generation + 2;
+        let mut suppress = |bytes, owner, key: &X25519PrivateKey, expected, saved: &[u8]| {
+            ssu_handle.handle.suppress_ssu2_host_in_pinned_router_info(
+                bytes,
+                now_ms + 1_000,
+                owner,
+                key,
+                expected,
+                saved,
+            )
+        };
+        let mut refuse = |bytes, owner, key: &X25519PrivateKey, expected, saved: &[u8]| {
+            assert_eq!(suppress(bytes, owner, key, expected, saved), invalid);
+            assert_eq!(
+                service.installed_local_router_info(),
+                Some(committed.clone())
+            );
+            assert_eq!(service.local_router_info_generation(), unchanged);
+        };
+        refuse(
+            hostless.clone(),
+            owner_hash,
+            &own_static,
+            unchanged - 1,
+            &committed,
+        );
+        refuse(
+            hostless.clone(),
+            owner_hash,
+            &own_static,
+            unchanged,
+            &candidate_bytes,
+        );
+        refuse(
+            hostless.clone(),
+            owner_hash,
+            &wrong_static,
+            unchanged,
+            &committed,
+        );
+        refuse(
+            hostless.clone(),
+            Hash::from_bytes(hash_b),
+            &own_static,
+            unchanged,
+            &committed,
+        );
+        for bytes in [
+            successor(&bundle_b, suppressed_address("4"), successor_date),
+            successor(
+                &bundle_a,
+                suppressed_address("4"),
+                Date::from_millis(previous.published().as_millis() - 1),
+            ),
+            successor(&bundle_a, previous.addresses()[0].clone(), successor_date),
+            successor(&bundle_a, suppressed_address("4B"), successor_date),
+        ] {
+            refuse(bytes, owner_hash, &own_static, unchanged, &committed);
+        }
+        suppress(
+            hostless.clone(),
+            owner_hash,
+            &own_static,
+            unchanged,
+            &committed,
+        )
+        .expect("bound owner admits a hostless successor");
+        assert_eq!(
+            suppress(
+                hostless.clone(),
+                owner_hash,
+                &own_static,
+                unchanged,
+                &committed
+            ),
+            invalid
+        );
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(hostless.clone())
+        );
+        assert_eq!(service.local_router_info_generation(), unchanged + 1);
+        let installed =
+            RouterInfo::decode(&hostless, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES).unwrap();
+        i2pr_crypto::verify_router_info(&installed).unwrap();
+        assert_eq!(installed.addresses()[1], previous.addresses()[1]);
+        assert!(
+            Ssu2RouterAddress::parse(&installed.addresses()[0])
+                .unwrap()
+                .endpoint()
+                .is_none()
+        );
+        assert_eq!(
+            service.install_local_router_info(before.clone(), now_ms),
+            invalid
+        );
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(hostless.clone())
+        );
+        assert_eq!(service.local_router_info_generation(), unchanged + 1);
+
         outbound.close();
         inbound.close();
         listener.shutdown();
@@ -6024,6 +6247,112 @@ mod tests {
         ssu_handle.shutdown();
         ssu_token.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
         ssu_scope.shutdown().await;
+        assert_eq!(service.installed_local_router_info(), None);
+        assert_eq!(service.local_router_info_generation(), unchanged + 2);
+        assert!(reader.current().is_none());
+        assert!(!reader.still_current(&admitted));
+        drop(committed_tx);
+        assert_eq!(
+            ssu_handle.handle.suppress_ssu2_host_in_pinned_router_info(
+                hostless.clone(),
+                now_ms + 1_000,
+                owner_hash,
+                &own_static,
+                unchanged + 1,
+                &hostless,
+            ),
+            Err(Ssu2PublicationUnavailable::Closed)
+        );
+        assert_eq!(service.local_router_info_generation(), unchanged + 2);
+    }
+
+    #[tokio::test]
+    async fn daemon_dual_ntcp2_handshake_requires_current_ssu2_commit() {
+        use i2pr_crypto::X25519PrivateKey;
+        use i2pr_runtime::{Ntcp2RuntimeConfig, Ntcp2RuntimeService, ShutdownReason, Supervisor};
+        use i2pr_storage::{IdentityStore, Ntcp2TransportIdentityStore};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("router");
+        IdentityStore::prepare_directory(&root).unwrap();
+        let bundle = RouterIdentityBundle::generate(&mut OsRng).unwrap();
+        IdentityStore::in_data_dir(&root).save(&bundle).unwrap();
+        let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let ssu_port = udp.local_addr().unwrap().port();
+        let tcp = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let ntcp_port = tcp.local_addr().unwrap().port();
+        drop((udp, tcp));
+        let config = crate::config::Config::parse(&format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = {ssu_port}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"controlled_loopback\"\nbind_address = \"127.0.0.1\"\nlisten_port = {ntcp_port}\n[floodfill]\nenabled = true\nqualification_profile = \"controlled_loopback\"\n",
+            root.to_string_lossy(),
+        )).unwrap();
+        let (graph, inspection) = crate::build_daemon_graph_with_inspection(&config).unwrap();
+        let supervisor = Supervisor::new(graph, Duration::from_secs(10)).unwrap();
+        let owner = supervisor.handle();
+        let runner = tokio::spawn(async move { supervisor.run().await });
+        let (service, canonical) = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(service) = inspection.ssu2_runtime_service()
+                    && let Some(bytes) = service.committed_router_info().borrow().encoded.clone()
+                    && router_info_names_ntcp2(&bytes)
+                {
+                    break (service, bytes);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("actual daemon committed both transport addresses");
+        let info =
+            RouterInfo::decode(&canonical, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES).unwrap();
+        let hash = *info.router_identity().hash().unwrap().as_bytes();
+        i2pr_crypto::verify_router_info(&info).unwrap();
+
+        let peer = |name: &str| {
+            let peer_bundle = RouterIdentityBundle::generate(&mut OsRng).unwrap();
+            let peer_hash = *peer_bundle.identity().hash().unwrap().as_bytes();
+            let material = Ntcp2TransportIdentityStore::in_data_dir(&temp.path().join(name))
+                .load_or_generate(peer_hash, &mut OsRng)
+                .unwrap();
+            let bytes = unpublished_ntcp2_fixture(&peer_bundle, &material).unwrap();
+            (
+                X25519PrivateKey::from_bytes(*material.transport().key().secret_bytes()),
+                bytes,
+            )
+        };
+        let runtime = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig::default()).unwrap();
+        let token = CancellationToken::new();
+        let scope = runtime.child_scope(&token);
+        let (key, own) = peer("first-peer");
+        let link = tokio::time::timeout(
+            Duration::from_secs(5),
+            runtime.dial_authenticated_loopback_peer(&scope, &info, hash, key, &own, 2, 1, &token),
+        )
+        .await
+        .unwrap()
+        .expect("actual daemon inbound authentication from listener-free peer");
+        link.close();
+
+        service.shutdown();
+        assert!(service.committed_router_info().borrow().encoded.is_none());
+        assert_eq!(
+            std::net::TcpListener::bind(("127.0.0.1", ntcp_port))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::AddrInUse,
+            "the independent NTCP2 listener is still bound while handshake authority is withdrawn",
+        );
+        let (key, own) = peer("second-peer");
+        assert!(tokio::time::timeout(Duration::from_secs(5), runtime.dial_authenticated_loopback_peer(
+            &scope, &info, hash, key, &own, 2, 2, &token,
+        )).await.unwrap().is_err(), "an independent new peer cannot authenticate using withdrawn bytes");
+        token.cancel(i2pr_runtime::CancellationReason::OperatorRequest);
+        scope.shutdown().await;
+        owner.shutdown(ShutdownReason::Test);
+        let _ = tokio::time::timeout(Duration::from_secs(10), runner)
+            .await
+            .expect("graph joined")
+            .unwrap();
     }
 
     #[tokio::test]
