@@ -1041,6 +1041,43 @@ mod normal_daemon_owner_tests {
             .map_or(0, |progress| progress.failed_outbound);
         product.inner.lifecycle.note_transit_registrations(Some(1));
 
+        // Existing owner state is already reserved when the router begins its
+        // graceful drain; neither a new probe nor a retry is needed.
+        let (outbound, inbound) = product.inner.coordinator.exploratory_liveness_pairs()[0];
+        product
+            .inner
+            .liveness
+            .advance_time(now_ms - product.inner.liveness.config().first_test_delay_ms);
+        product
+            .inner
+            .liveness
+            .register_pair(outbound, inbound)
+            .unwrap();
+        product.inner.liveness.advance_time(now_ms);
+        assert!(matches!(
+            product.inner.liveness.drive(),
+            crate::tunnel_liveness::LivenessAction::SendTest { .. }
+        ));
+        let live_before = product.inner.liveness.counters();
+        assert_eq!(live_before.pending, 1);
+        assert_eq!(live_before.reserved_identifiers, 1);
+        {
+            let mut publications = product.inner.destination_tunnels.lock().await;
+            let id = publications.reserve_ls2_publication().unwrap();
+            publications
+                .note_ls2_publication_sent(
+                    id,
+                    destination_id,
+                    42,
+                    (now_ms / 1000) as u32,
+                    now_ms + 600_000,
+                    now_ms - crate::destination_tunnels::LS2_PUBLICATION_ACK_DEADLINE_MS + 1,
+                )
+                .unwrap();
+        }
+        product.inner.publication_coordinator_pending = 1;
+        let attempts_before = product.inner.publication_attempts;
+
         product.inner.lifecycle.request_graceful();
         product.advance_destination_pools_at(now_ms).await.unwrap();
         assert!(matches!(
@@ -1065,6 +1102,28 @@ mod normal_daemon_owner_tests {
             product.inner.lifecycle.transit_registrations(),
             std::time::Duration::from_secs(1),
         ));
+        let drained_liveness = product.inner.liveness.counters();
+        assert_eq!(drained_liveness.pending, 0);
+        assert_eq!(drained_liveness.active_pairs, 0);
+        assert_eq!(drained_liveness.reserved_identifiers, 1);
+        assert_eq!(drained_liveness.tests_sent, live_before.tests_sent);
+        assert_eq!(
+            drained_liveness.successful_responses,
+            live_before.successful_responses
+        );
+        assert_eq!(
+            drained_liveness.missed_responses,
+            live_before.missed_responses
+        );
+        assert_eq!(
+            product
+                .inner
+                .destination_tunnels
+                .lock()
+                .await
+                .publications_len(),
+            1
+        );
         // The installed own pair is not an independent graceful hold.
         assert!(crate::service_lifecycle::graceful_shutdown_complete(
             product.inner.lifecycle.status(),
@@ -1080,6 +1139,19 @@ mod normal_daemon_owner_tests {
             .unwrap();
         assert!(manager.router_network_sam_runtime(sam_id).is_none());
         assert!(product.inner.deferred_activation_requests.is_empty());
+        assert_eq!(
+            product
+                .inner
+                .destination_tunnels
+                .lock()
+                .await
+                .publications_len(),
+            0
+        );
+        assert_eq!(product.inner.publication_coordinator_pending, 0);
+        assert_eq!(product.inner.publication_attempts, attempts_before);
+        assert!(product.inner.publication_pending.is_empty());
+        assert!(product.inner.publication_retry_after.is_empty());
         assert_eq!(product.inner.coordinator.pending_len(), 0);
         assert_eq!(
             product.inner.destination_build_progress[&destination_id].failed_outbound,
@@ -1102,6 +1174,19 @@ mod normal_daemon_owner_tests {
         );
         assert_eq!(product.inner.coordinator.registry().inbound_len(), 0);
         assert_eq!(product.inner.coordinator.registry().outbound_len(), 0);
+        assert_eq!(
+            product.inner.liveness.counters().reserved_identifiers,
+            1,
+            "wall-clock role ageing must not bypass monotonic retention"
+        );
+        assert_eq!(
+            product.inner.liveness.counters().tests_sent,
+            live_before.tests_sent
+        );
+        assert_eq!(
+            product.inner.liveness.counters().missed_responses,
+            live_before.missed_responses
+        );
         assert_eq!(product.inner.coordinator.pending_len(), 0);
         assert_eq!(
             product.inner.destination_build_progress[&destination_id].failed_outbound,
@@ -3956,6 +4041,7 @@ impl ServiceProduct {
                 if sam_session {
                     publish_service_ls2_for_service(
                         &self.manager,
+                        &self.inner.coordinator,
                         &self.inner.destination_tunnels,
                         &mut self.inner.ssu2_handle,
                         destination_id,
@@ -4115,6 +4201,12 @@ impl ServiceProduct {
     /// scheduler is a plain value the tick advances.
     async fn drive_tunnel_liveness(&mut self, now_ms: u64) {
         self.sync_liveness_pairs();
+        self.inner
+            .liveness
+            .settle_writer_receipts(&self.inner.coordinator, now_ms);
+        self.inner
+            .liveness
+            .reap_probe_reservations(self.inner.coordinator.registry(), std::time::Instant::now());
         self.inner.liveness.advance_time(now_ms);
         for _ in 0..MAX_LIVENESS_DRIVES_PER_TICK {
             match self.inner.liveness.drive() {
@@ -4195,6 +4287,14 @@ impl ServiceProduct {
             }
         }
         for (outbound, inbound) in installed {
+            let stale = self
+                .inner
+                .liveness
+                .inbound_slot_for(outbound)
+                .is_some_and(|current| current != inbound);
+            if stale {
+                self.inner.liveness.unregister_pair(outbound);
+            }
             if let Err(error) = self.inner.liveness.register_pair(outbound, inbound) {
                 tracing::debug!(
                     transition = "liveness_pair_not_tracked",
@@ -4251,7 +4351,7 @@ impl ServiceProduct {
         let mut rng = match ChaCha8Rng::try_from_os_rng() {
             Ok(rng) => rng,
             Err(_) => {
-                self.inner.liveness.abandon_test(test_id);
+                self.inner.liveness.reject_writer_probe(test_id);
                 return;
             }
         };
@@ -4284,13 +4384,16 @@ impl ServiceProduct {
                 &mut rng,
             ),
         };
-        if let Err(error) = emitted {
-            tracing::debug!(
-                transition = "liveness_probe_not_emitted",
-                reason = %error,
-                "the liveness probe could not be emitted"
-            );
-            self.inner.liveness.abandon_test(test_id);
+        match emitted {
+            Ok(writes) => self.inner.liveness.attach_writer_receipts(test_id, writes),
+            Err(error) => {
+                tracing::debug!(
+                    transition = "liveness_probe_not_emitted",
+                    reason = %error,
+                    "the liveness probe could not be emitted"
+                );
+                self.inner.liveness.reject_writer_probe(test_id);
+            }
         }
     }
 
@@ -5286,6 +5389,20 @@ impl ServiceProduct {
         // Router participation can outlive drained service groups. Age
         // still-owned roles and terminal attempts, but do not restart work.
         if drained {
+            for outbound in self.inner.liveness.tracked_outbound_slots() {
+                self.inner.liveness.unregister_pair(outbound);
+            }
+            self.inner.liveness.reap_probe_reservations(
+                self.inner.coordinator.registry(),
+                std::time::Instant::now(),
+            );
+            self.inner.destination_liveness.tracked_pairs = 0;
+            self.publish_liveness_counters();
+            let mut publications = self.inner.destination_tunnels.lock().await;
+            let _ = publications.reap_unacknowledged_ls2_publications(now_ms);
+            self.inner.publication_coordinator_pending = publications.publications_len();
+            self.inner.publication_pending.clear();
+            self.inner.publication_retry_after.clear();
             return Ok(());
         }
         // The liveness scheduler is driven on the same tick
@@ -5612,6 +5729,7 @@ impl ServiceProduct {
             self.inner.publication_attempts = self.inner.publication_attempts.saturating_add(1);
             let result = publish_service_ls2_for_service(
                 &self.manager,
+                &self.inner.coordinator,
                 &self.inner.destination_tunnels,
                 &mut self.inner.ssu2_handle,
                 destination_id,
@@ -6678,22 +6796,24 @@ impl ServiceProduct {
                 // A liveness probe's answer arrives on the
                 // exploratory inbound tunnel the probe named, so the
                 // *tunneled* delivery-status path is where the live
-                // correlation happens. The answer is attributed by the
-                // identifier the probe carried, so only that probe
-                // refreshes the pair; an answer that matches no
-                // pending probe is not evidence and refreshes nothing.
+                // correlation happens. Both the pending probe identifier
+                // and its installed inbound role must match the recovered cell.
                 //
-                // The liveness identifier space is disjoint from the
-                // publication reply-token space, so the two
-                // correlations below cannot claim the same answer.
-                let liveness_test = self
-                    .inner
-                    .liveness
-                    .record_authenticated_response(status.message_id);
+                // Locally minted tunneled LS2 reply tokens use the low half,
+                // disjoint from local liveness probes. Direct RouterInfo
+                // tokens and received remote tokens have separate authorities.
+                let liveness_test = TunnelId::new(receive_tunnel_id).ok().and_then(|receive| {
+                    self.inner.liveness.record_writer_bound_response(
+                        &self.inner.coordinator,
+                        receive,
+                        status.message_id,
+                        wall_ms(),
+                    )
+                });
                 if liveness_test.is_some() {
                     tracing::debug!(
                         transition = "liveness_response_correlated",
-                        "a tunnel liveness probe was answered on the exploratory inbound tunnel (counts only)",
+                        "a writer-confirmed liveness response arrived on its expected inbound role",
                     );
                 }
                 // A `DeliveryStatus` that carries a
@@ -6708,15 +6828,21 @@ impl ServiceProduct {
                 // status cells, and a publication that
                 // was already reaped must not be resurrected.
                 let token = status.message_id;
-                if token == 0 {
+                if token == 0 || token >= crate::tunnel_liveness::LIVENESS_PROBE_MESSAGE_ID_BASE {
                     return;
                 }
-                let correlated = self
-                    .inner
-                    .destination_tunnels
-                    .lock()
-                    .await
-                    .correlate_ls2_publication_status(token, receive_tunnel_id);
+                let correlated = {
+                    let mut publications = self.inner.destination_tunnels.lock().await;
+                    let Some(role) = installed_local_publication_role(
+                        &self.manager,
+                        &self.inner.coordinator,
+                        receive_tunnel_id,
+                        wall_ms(),
+                    ) else {
+                        return;
+                    };
+                    publications.correlate_local_ls2_publication_status(token, role)
+                };
                 match correlated {
                     Ok(acknowledgement) => {
                         tracing::info!(
@@ -9422,6 +9548,44 @@ async fn direct_ls2_store_to_floodfill(
     Ok(())
 }
 
+fn installed_local_publication_role(
+    manager: &crate::service_tunnels::ServiceTunnelManager,
+    coordinator: &ExploratoryBuildCoordinator,
+    receive: u32,
+    now_ms: u64,
+) -> Option<crate::destination_tunnels::LocalPublicationReplyRole> {
+    let owner = manager.inbound_tunnel_owner(receive)?;
+    crate::destination_tunnels::LocalPublicationReplyRole::from_installed(
+        coordinator.registry(),
+        TunnelId::new(receive).ok()?,
+        owner.destination_id,
+        now_ms,
+    )
+}
+
+fn signed_lease_publication_role(
+    manager: &crate::service_tunnels::ServiceTunnelManager,
+    coordinator: &ExploratoryBuildCoordinator,
+    destination: i2pr_client::DestinationId,
+    gateway_receive: u32,
+    gateway: Hash,
+    now_ms: u64,
+) -> Option<crate::destination_tunnels::LocalPublicationReplyRole> {
+    let mut roles = manager
+        .inbound_tunnel_owner_pairs()
+        .into_iter()
+        .filter(|(_, owner)| *owner == destination)
+        .filter_map(|(receive, _)| {
+            // Re-read the current owner rather than trusting the snapshot alone.
+            let current = installed_local_publication_role(manager, coordinator, receive, now_ms)?;
+            (current.belongs_to(destination)
+                && current.matches_signed_lease(gateway_receive, gateway))
+            .then_some(current)
+        });
+    let role = roles.next()?;
+    roles.next().is_none().then_some(role)
+}
+
 /// For each server Destination: publish the real signed LS2 to a
 /// floodfill. The coordinator publication entry guards capacity
 /// and record validity; the wire goes direct short-framed (see
@@ -9439,6 +9603,7 @@ async fn direct_ls2_store_to_floodfill(
 /// the tunnel death is attributed.
 async fn publish_service_ls2_for_service(
     manager: &Arc<crate::service_tunnels::ServiceTunnelManager>,
+    coordinator: &ExploratoryBuildCoordinator,
     destination_tunnels: &Arc<Mutex<DestinationTunnelCoordinator>>,
     ssu2_handle: &mut Ssu2DaemonHandle,
     service_destination: i2pr_client::DestinationId,
@@ -9550,34 +9715,41 @@ async fn publish_service_ls2_for_service(
         // the reference only answers a store that names where the
         // status goes. A record with no usable lease has no inbound
         // tunnel to answer on, so it is published without a token.
-        let mut rng = ChaCha8Rng::try_from_os_rng().map_err(|_| {
-            ServiceProductError::Provisioning(ProvisioningFailure::from(
-                "operating-system randomness unavailable for publication".to_owned(),
-            ))
-        })?;
-        let reply_token = if reply_route.is_some() {
-            fresh_message_id(&mut rng, &[]).map_err(|error| {
-                ServiceProductError::Provisioning(ProvisioningFailure::from(format!(
-                    "publication message id: {error}"
-                )))
-            })?
+        let reply_token = if let Some((gateway_receive, gateway)) = reply_route {
+            let mut coord_guard = destination_tunnels.lock().await;
+            let role = signed_lease_publication_role(
+                manager,
+                coordinator,
+                service_destination,
+                gateway_receive,
+                gateway,
+                wall_ms(),
+            );
+            let reserved = role.and_then(|role| {
+                let mut rng = ChaCha8Rng::try_from_os_rng().ok()?;
+                coord_guard
+                    .reserve_local_ls2_reply(request_id, role, &mut rng)
+                    .ok()
+            });
+            match reserved {
+                Some(token) => token,
+                None => {
+                    let pending = coord_guard.publications_len();
+                    let _ = coord_guard.cancel_ls2_publication(request_id);
+                    return Err(ServicePublicationError::Stage {
+                        class: PublicationFailureClass::Compose,
+                        product: Some(ServiceProductError::Provisioning(
+                            ProvisioningFailure::from(
+                                "publication reply role or token unavailable".to_owned(),
+                            ),
+                        )),
+                        pending,
+                    });
+                }
+            }
         } else {
             0
         };
-        if reply_token == u32::MAX {
-            let pending = destination_tunnels.lock().await.publications_len();
-            let _ = destination_tunnels
-                .lock()
-                .await
-                .cancel_ls2_publication(request_id);
-            return Err(ServicePublicationError::Stage {
-                class: PublicationFailureClass::Compose,
-                product: Some(ServiceProductError::Provisioning(
-                    ProvisioningFailure::from("publication reply token is not usable".to_owned()),
-                )),
-                pending,
-            });
-        }
         // The store key is the record's **own** storage key — the
         // day's blinded key for an encrypted service, the destination hash
         // otherwise — and the floodfill below is selected for whichever it is.
@@ -9783,21 +9955,36 @@ async fn publish_service_ls2_for_service(
             pending,
         });
     }
-    // The store reached the wire. The coordinator entry
-    // is **kept**: it now carries the reply token, and the floodfill's
-    // `DeliveryStatus` correlates back to it. The entry is released
+    // The transport accepted the store, not a physical writer receipt.
+    // The coordinator entry is kept with its reserved reply token.
+    // The entry is released
     // when the acknowledgement arrives, or reaped by the bounded
     // reaper when no acknowledgement arrives within the deadline.
     {
         let mut coord_guard = destination_tunnels.lock().await;
-        let _ = coord_guard.note_ls2_publication_sent(
-            request_id,
-            service_destination,
-            reply_token,
-            published_seconds,
-            oldest_lease_expiry_ms,
-            wall_ms(),
-        );
+        if coord_guard
+            .note_ls2_publication_sent(
+                request_id,
+                service_destination,
+                reply_token,
+                published_seconds,
+                oldest_lease_expiry_ms,
+                wall_ms(),
+            )
+            .is_err()
+        {
+            let pending = coord_guard.publications_len();
+            let _ = coord_guard.cancel_ls2_publication(request_id);
+            return Err(ServicePublicationError::Stage {
+                class: PublicationFailureClass::Delivery,
+                product: Some(ServiceProductError::Provisioning(
+                    ProvisioningFailure::from(
+                        "publication admission receipt not recorded".to_owned(),
+                    ),
+                )),
+                pending,
+            });
+        }
     }
     tracing::info!(
         publication_reply_token = reply_token,
@@ -9968,6 +10155,320 @@ mod plan337_publication {
             aliases: Arc::new(i2pr_service_tunnels::StaticAliasTable::new()),
         };
         Arc::new(crate::service_tunnels::ServiceTunnelManager::new(config).expect("manager builds"))
+    }
+
+    #[test]
+    fn local_ls2_reply_requires_reserved_token_and_current_installed_owner() {
+        use i2pr_tunnel::build_crypto::LayerKeys;
+        use i2pr_tunnel::established::{
+            EstablishedHop, EstablishedNextHop, EstablishedRole, EstablishedTunnel,
+        };
+        use i2pr_tunnel::identity::{TunnelDirection, TunnelPeer};
+        use i2pr_tunnel::layer::DuplicateWindow;
+        use i2pr_tunnel::roles::InboundGatewayRole;
+
+        let dir = TempDir::new().expect("temp dir");
+        let manager = persistent_server_manager(dir.path(), "bound-reply");
+        let runtime = manager
+            .service_runtime_for_spec("bound-reply")
+            .expect("runtime");
+        let destination = runtime.destination_id;
+        let mut builds = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
+        let receive = TunnelId::new(0x9602).unwrap();
+        let wrong_receive = TunnelId::new(0x9604).unwrap();
+        let gateway = Hash::from_bytes([0x11; 32]);
+        let remote = TunnelId::new(7).unwrap();
+        let now_ms = u64::from(NOW) * 1000;
+        let make_tunnel = |local, remote| {
+            let gateway_peer = TunnelPeer::from_hash(gateway);
+            EstablishedTunnel::new(
+                TunnelDirection::Inbound,
+                local,
+                vec![EstablishedHop::with_next(
+                    gateway_peer,
+                    EstablishedRole::InboundGateway,
+                    remote,
+                    LayerKeys::new([0x20; 32], [0x21; 32], [0x22; 32]),
+                    EstablishedNextHop::new(
+                        TunnelPeer::from_hash(Hash::from_bytes([0x12; 32])),
+                        local,
+                    ),
+                )],
+                0,
+                Some((gateway_peer, remote)),
+                Some(local),
+            )
+            .expect("real inbound role")
+        };
+        let activate = |builds: &mut ExploratoryBuildCoordinator, local, remote, slot| {
+            builds
+                .registry_mut()
+                .activate_inbound(
+                    TunnelSlot::from_raw(slot),
+                    make_tunnel(local, remote),
+                    16,
+                    4096,
+                    60_000,
+                    now_ms,
+                    now_ms + 600_000,
+                )
+                .expect("installed");
+        };
+        activate(&mut builds, receive, remote, 1);
+        activate(&mut builds, wrong_receive, TunnelId::new(8).unwrap(), 2);
+        manager
+            .register_inbound_tunnel_owner(receive.get(), Arc::clone(&runtime))
+            .unwrap();
+        manager
+            .register_inbound_tunnel_owner(wrong_receive.get(), Arc::clone(&runtime))
+            .unwrap();
+
+        // Build the signed lease from the actual service identity, naming the
+        // remote gateway receive ID, not the local endpoint.
+        let identity = manager
+            .with_destination_bridge(destination, |bridge| bridge.identity())
+            .unwrap();
+        let source = i2pr_client::InboundLeaseSource::from_parts(
+            TunnelSlot::from_raw(1),
+            gateway,
+            remote.get(),
+            u64::from(NOW) + 600,
+            u64::from(NOW) + 540,
+        );
+        let ls2 = i2pr_client::build_signed_lease_set2(&identity, &[source], NOW).unwrap();
+        let lease = &ls2.leases()[0];
+        let exact = signed_lease_publication_role(
+            &manager,
+            &builds,
+            destination,
+            lease.tunnel_id(),
+            lease.tunnel_gateway(),
+            now_ms,
+        )
+        .expect("bound signed lease");
+        assert!(
+            signed_lease_publication_role(
+                &manager,
+                &builds,
+                destination,
+                receive.get(),
+                gateway,
+                now_ms
+            )
+            .is_none()
+        );
+        assert!(
+            signed_lease_publication_role(
+                &manager,
+                &builds,
+                i2pr_client::DestinationId::from_hash(Hash::from_bytes([0xff; 32])),
+                remote.get(),
+                gateway,
+                now_ms,
+            )
+            .is_none()
+        );
+        let wrong =
+            installed_local_publication_role(&manager, &builds, wrong_receive.get(), now_ms)
+                .unwrap();
+
+        let mut coord = DestinationTunnelCoordinator::new(
+            LookupPolicy::default(),
+            RouterInfoStoreConfig::default(),
+        );
+        coord.advance_time(now_ms);
+        let mut options = i2pr_proto::Mapping::builder();
+        options.insert("caps".to_owned(), "f".to_owned()).unwrap();
+        let signer = RouterIdentityBundle::generate(&mut rand_core::OsRng).unwrap();
+        let info = signer
+            .sign_router_info(
+                Date::from_millis(now_ms),
+                Vec::new(),
+                Vec::new(),
+                options.build().unwrap(),
+            )
+            .unwrap();
+        let floodfill = coord
+            .bootstrap_reference_router_info(
+                &info
+                    .encode_to_vec(i2pr_proto::MAX_COMMON_STRUCTURE_SIZE)
+                    .unwrap(),
+                Date::from_millis(now_ms),
+            )
+            .unwrap();
+
+        let request = coord.reserve_ls2_publication().unwrap();
+        let token = coord
+            .reserve_local_ls2_reply(request, exact, &mut ChaCha8Rng::seed_from_u64(42))
+            .unwrap();
+        assert!((1..crate::tunnel_liveness::LIVENESS_PROBE_MESSAGE_ID_BASE).contains(&token));
+        let competing = coord.reserve_ls2_publication().unwrap();
+        let competing_token = coord
+            .reserve_local_ls2_reply(competing, exact, &mut ChaCha8Rng::seed_from_u64(42))
+            .unwrap();
+        assert_ne!(token, competing_token, "live token collision must retry");
+        coord.cancel_ls2_publication(competing).unwrap();
+        // A repeatedly colliding draw is bounded and never consumes capacity.
+        struct Colliding(u32, usize);
+        impl RngCore for Colliding {
+            fn next_u32(&mut self) -> u32 {
+                self.1 += 1;
+                self.0
+            }
+            fn next_u64(&mut self) -> u64 {
+                u64::from(self.next_u32())
+            }
+            fn fill_bytes(&mut self, _dst: &mut [u8]) {
+                panic!("not used")
+            }
+        }
+        impl rand_core::CryptoRng for Colliding {}
+        let blocked = coord.reserve_ls2_publication().unwrap();
+        let mut colliding = Colliding(token, 0);
+        assert!(
+            coord
+                .reserve_local_ls2_reply(blocked, exact, &mut colliding)
+                .is_err()
+        );
+        assert_eq!(colliding.1, 32);
+        coord.cancel_ls2_publication(blocked).unwrap();
+        assert!(
+            coord
+                .correlate_local_ls2_publication_status(competing_token, exact)
+                .is_err()
+        );
+
+        let store = service_publication_store(
+            &manager,
+            destination,
+            ls2,
+            u64::from(NOW),
+            token,
+            Some((remote.get(), gateway)),
+        )
+        .unwrap();
+        coord
+            .attach_ls2_publication(request, store.clone(), floodfill)
+            .unwrap();
+        assert!(
+            coord
+                .correlate_local_ls2_publication_status(token, exact)
+                .is_err(),
+            "early status cannot settle before admission"
+        );
+        assert_eq!(coord.publications_len(), 1);
+        coord
+            .note_ls2_publication_sent(request, destination, token, NOW, now_ms + 540_000, now_ms)
+            .unwrap();
+        assert!(
+            coord
+                .correlate_local_ls2_publication_status(token, wrong)
+                .is_err()
+        );
+        assert!(
+            coord
+                .correlate_ls2_publication_status(token, receive.get())
+                .is_err(),
+            "legacy unbound seam cannot consume a product reservation"
+        );
+
+        // An actual encrypted inbound cell on the selected gateway/endpoint.
+        let tunnel = make_tunnel(receive, remote);
+        let mut inbound_rng = ChaCha8Rng::seed_from_u64(43);
+        let gateway_role =
+            InboundGatewayRole::new(&tunnel.hops()[0], DuplicateWindow::new(16), now_ms + 60_000)
+                .unwrap();
+        let reply = i2pr_proto::I2npMessage::new_standard(
+            1,
+            Date::from_millis(now_ms + 60_000),
+            I2npBody::DeliveryStatus(i2pr_proto::DeliveryStatusMessage::new(
+                token,
+                Date::from_millis(now_ms),
+            )),
+        )
+        .unwrap();
+        let cell = gateway_role
+            .process(
+                &i2pr_proto::TunnelGatewayMessage {
+                    tunnel_id: remote.get(),
+                    message: Box::new(reply),
+                },
+                &mut inbound_rng,
+                now_ms,
+            )
+            .unwrap();
+        let recovered = crate::inbound_dispatch::dispatch_inbound_tunnel_data(
+            builds.registry_mut(),
+            &cell.cell,
+            now_ms,
+        )
+        .unwrap();
+        let crate::inbound_dispatch::InboundDispatchOutcome::DeliveryStatusComplete { bytes } =
+            recovered
+        else {
+            panic!("delivery status")
+        };
+        let decoded = I2npMessage::decode_standard(&bytes, MAX_I2NP_PAYLOAD_SIZE).unwrap();
+        let I2npBody::DeliveryStatus(status) = decoded.body() else {
+            panic!("body")
+        };
+        let observed =
+            installed_local_publication_role(&manager, &builds, receive.get(), now_ms).unwrap();
+        let receipt = coord
+            .correlate_local_ls2_publication_status(status.message_id, observed)
+            .unwrap();
+        assert_eq!(receipt.inbound_tunnel_id, receive.get());
+        assert_eq!(receipt.destination, Some(destination));
+        assert!(
+            coord
+                .correlate_local_ls2_publication_status(status.message_id, observed)
+                .is_err()
+        );
+        assert_eq!(coord.publication_acknowledgements().len(), 1);
+
+        let stale = coord.reserve_ls2_publication().unwrap();
+        let stale_token = coord
+            .reserve_local_ls2_reply(stale, exact, &mut ChaCha8Rng::seed_from_u64(44))
+            .unwrap();
+        let mut stale_store = store;
+        stale_store.reply_token = stale_token;
+        coord
+            .attach_ls2_publication(stale, stale_store, floodfill)
+            .unwrap();
+        coord
+            .note_ls2_publication_sent(
+                stale,
+                destination,
+                stale_token,
+                NOW,
+                now_ms + 540_000,
+                now_ms,
+            )
+            .unwrap();
+        builds.registry_mut().remove_inbound(receive).unwrap();
+        activate(&mut builds, receive, remote, 3);
+        let rebound =
+            installed_local_publication_role(&manager, &builds, receive.get(), now_ms).unwrap();
+        assert_ne!(
+            rebound, exact,
+            "same receive ID is a different installed slot"
+        );
+        assert!(
+            coord
+                .correlate_local_ls2_publication_status(stale_token, rebound)
+                .is_err()
+        );
+        assert_eq!(
+            coord.reap_unacknowledged_ls2_publications(
+                now_ms + crate::destination_tunnels::LS2_PUBLICATION_ACK_DEADLINE_MS
+            ),
+            vec![destination]
+        );
+        manager.unregister_inbound_tunnel_owner(receive.get());
+        assert!(
+            installed_local_publication_role(&manager, &builds, receive.get(), now_ms).is_none()
+        );
+        assert_eq!(coord.publications_len(), 0);
     }
 
     /// With encrypted-LeaseSet2 material installed, the

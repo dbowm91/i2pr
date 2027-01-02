@@ -1287,6 +1287,7 @@ impl<'a> ServiceRouterProvisioning<'a> {
                 }
                 publish_service_ls2_for_service(
                     self.manager,
+                    self.coordinator,
                     self.destination_tunnels,
                     self.ssu2_handle,
                     runtime.destination_id,

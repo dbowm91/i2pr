@@ -234,6 +234,23 @@ fn delivery_status_inbound(acknowledged_message_id: u32, now_ms: u64) -> Ssu2Inb
     }
 }
 
+fn install_expected_inbound(coordinator: &mut ExploratoryBuildCoordinator) -> TunnelId {
+    let (tunnel, receive) = inbound_material(GATEWAY_PEER_BYTE, 1);
+    coordinator
+        .registry_mut()
+        .activate_inbound(
+            TunnelSlot::from_raw(0x8000_0002),
+            tunnel,
+            i2pr_daemon::exploratory_build::REASSEMBLER_CAPACITY,
+            i2pr_daemon::exploratory_build::REASSEMBLER_AGGREGATE_BYTES,
+            i2pr_daemon::exploratory_build::REASSEMBLER_EXPIRY_MS,
+            NOW_MS,
+            NOW_MS + 600_000,
+        )
+        .expect("destination inbound role");
+    receive
+}
+
 /// Builds a scheduler with the lane's one registered destination pair.
 fn scheduler_with_one_pair() -> TunnelLivenessScheduler {
     let mut scheduler = TunnelLivenessScheduler::new(LivenessConfig::plan_185_defaults());
@@ -464,8 +481,15 @@ fn a_matching_authenticated_response_proves_the_destination_pair() {
     let routed = route_inbound_with_liveness(&mut coordinator, &mut scheduler, &inbound, NOW_MS)
         .expect("the inbound route must succeed");
     assert!(
-        routed.refreshed.is_some(),
-        "the matching echo must refresh the pending test"
+        routed.refreshed.is_none(),
+        "direct echo cannot prove the destination pair"
+    );
+    assert_eq!(scheduler.pending_tests(), 1);
+    let receive = install_expected_inbound(&mut coordinator);
+    assert!(
+        scheduler
+            .record_tunneled_response(&coordinator, receive, probe_message_id)
+            .is_some()
     );
     assert_eq!(
         scheduler.counters().unproven_pairs,
@@ -513,10 +537,13 @@ fn a_proven_destination_pair_that_misses_two_consecutive_responses_is_reported_u
     let mut scheduler = scheduler_with_one_pair();
     let probe_message_id = drive_first_test(&mut scheduler);
 
-    // The peer answers once, so the pair becomes proven.
-    let inbound = delivery_status_inbound(probe_message_id, NOW_MS);
-    route_inbound_with_liveness(&mut coordinator, &mut scheduler, &inbound, NOW_MS)
-        .expect("the inbound route must succeed");
+    // The destination's expected inbound role delivers the answer.
+    let receive = install_expected_inbound(&mut coordinator);
+    assert!(
+        scheduler
+            .record_tunneled_response(&coordinator, receive, probe_message_id)
+            .is_some()
+    );
     assert_eq!(scheduler.counters().unproven_pairs, 0);
 
     // The peer then stops answering.

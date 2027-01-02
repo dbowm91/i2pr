@@ -129,10 +129,12 @@ fn log_exploratory_tunnel_installed(
     transport: &'static str,
     peer_hash: i2pr_proto::Hash,
     exploratory_tunnel_count: usize,
+    direction: BuildDirection,
 ) {
     tracing::info!(
         tier = "ntcp2-exploratory",
         transport,
+        direction = %direction,
         tunnel_installed = 1_u8,
         exploratory_tunnel_count,
         peer_hash_prefix = %ntcp2_inbound_log::peer_hash_prefix(peer_hash.as_bytes()),
@@ -919,7 +921,7 @@ struct PendingBuild {
 }
 
 #[derive(Default)]
-struct BuildDeliverySet {
+pub(crate) struct BuildDeliverySet {
     required: usize,
     tickets: Vec<Option<RouterDeliveryTicket>>,
     observed: usize,
@@ -944,8 +946,18 @@ pub enum BuildEmissionDisposition {
     UnobservedTransport,
 }
 
+const MAX_LIVENESS_DELIVERY_CELLS: usize = 4;
+
 impl BuildDeliverySet {
-    fn disposition(&self) -> BuildEmissionDisposition {
+    pub(crate) fn is_complete_liveness_admission(&self) -> bool {
+        (1..=MAX_LIVENESS_DELIVERY_CELLS).contains(&self.required)
+            && self.tickets.len() == self.required
+            && self.tickets.iter().all(Option::is_some)
+            && !self.unobserved
+            && !self.failed
+    }
+
+    pub(crate) fn disposition(&self) -> BuildEmissionDisposition {
         if self.failed {
             if self.observed < self.tickets.len() {
                 return BuildEmissionDisposition::Pending;
@@ -973,7 +985,7 @@ impl BuildDeliverySet {
         self.tickets.iter().any(Option::is_some)
     }
 
-    fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         for slot in &mut self.tickets {
             let Some(ticket) = slot.as_mut() else {
                 continue;
@@ -989,6 +1001,38 @@ impl BuildDeliverySet {
             }
         }
     }
+}
+
+fn deliver_liveness_cells(
+    cells: Vec<(PeerId, Vec<u8>, u32)>,
+    delivery: &RouterDeliveryService,
+) -> Result<BuildDeliverySet, BuildCoordinatorError> {
+    if !(1..=MAX_LIVENESS_DELIVERY_CELLS).contains(&cells.len()) {
+        return Err(BuildCoordinatorError::Coordinator(
+            "liveness probe cell count outside bound",
+        ));
+    }
+    let mut writes = BuildDeliverySet {
+        required: cells.len(),
+        ..Default::default()
+    };
+    for (target_peer, transport_wire, _) in cells {
+        let request =
+            RouterDeliveryRequest::new(target_peer, transport_wire, BUILD_DELIVERY_TIMEOUT)
+                .map_err(|_| {
+                    BuildCoordinatorError::Coordinator("delivery request validation failed")
+                })?;
+        let (result, _, ticket) =
+            delivery.deliver_with_ticket(request, &i2pr_runtime::CancellationToken::new());
+        if !matches!(result, RouterDeliveryOutcome::Accepted) {
+            return Err(BuildCoordinatorError::Coordinator(
+                "liveness probe delivery was refused",
+            ));
+        }
+        writes.unobserved |= ticket.is_none();
+        writes.tickets.push(ticket);
+    }
+    Ok(writes)
 }
 
 struct RetainedBuildDeliverySet {
@@ -1502,7 +1546,7 @@ impl ExploratoryBuildCoordinator {
     /// The emission reuses `compose_outbound_build_deliveries` —
     /// the same outbound role, the same cell composition, the same
     /// delivery seam. There is no private parallel pipeline.
-    pub fn emit_liveness_probe<R>(
+    pub(crate) fn emit_liveness_probe<R>(
         &mut self,
         outbound_slot: TunnelSlot,
         inbound_slot: TunnelSlot,
@@ -1510,7 +1554,7 @@ impl ExploratoryBuildCoordinator {
         now_ms: u64,
         delivery: &RouterDeliveryService,
         rng: &mut R,
-    ) -> Result<(), BuildCoordinatorError>
+    ) -> Result<BuildDeliverySet, BuildCoordinatorError>
     where
         R: CryptoRng + RngCore,
     {
@@ -1521,24 +1565,16 @@ impl ExploratoryBuildCoordinator {
             now_ms,
             rng,
         )?;
-        for (target_peer, transport_wire, _) in cells {
-            let request =
-                RouterDeliveryRequest::new(target_peer, transport_wire, BUILD_DELIVERY_TIMEOUT)
-                    .map_err(|_| {
-                        BuildCoordinatorError::Coordinator("delivery request validation failed")
-                    })?;
-            let (result, _selected, _ticket) =
-                delivery.deliver_with_ticket(request, &i2pr_runtime::CancellationToken::new());
-            if !matches!(result, RouterDeliveryOutcome::Accepted) {
+        let writes = match deliver_liveness_cells(cells, delivery) {
+            Ok(writes) => writes,
+            Err(error) => {
                 self.counters.liveness_probe_failures =
                     self.counters.liveness_probe_failures.saturating_add(1);
-                return Err(BuildCoordinatorError::Coordinator(
-                    "liveness probe delivery was refused",
-                ));
+                return Err(error);
             }
-        }
+        };
         self.counters.liveness_probes = self.counters.liveness_probes.saturating_add(1);
-        Ok(())
+        Ok(writes)
     }
 
     /// Composes one liveness probe through the coordinator's
@@ -1708,7 +1744,7 @@ impl ExploratoryBuildCoordinator {
     /// same outbound role, the same cell composition, the same delivery
     /// seam as the exploratory probe. There is no private parallel
     /// pipeline.
-    pub fn emit_destination_liveness_probe<R>(
+    pub(crate) fn emit_destination_liveness_probe<R>(
         &mut self,
         outbound_slot: TunnelSlot,
         local_receive: TunnelId,
@@ -1716,7 +1752,7 @@ impl ExploratoryBuildCoordinator {
         now_ms: u64,
         delivery: &RouterDeliveryService,
         rng: &mut R,
-    ) -> Result<(), BuildCoordinatorError>
+    ) -> Result<BuildDeliverySet, BuildCoordinatorError>
     where
         R: CryptoRng + RngCore,
     {
@@ -1727,27 +1763,19 @@ impl ExploratoryBuildCoordinator {
             now_ms,
             rng,
         )?;
-        for (target_peer, transport_wire, _) in cells {
-            let request =
-                RouterDeliveryRequest::new(target_peer, transport_wire, BUILD_DELIVERY_TIMEOUT)
-                    .map_err(|_| {
-                        BuildCoordinatorError::Coordinator("delivery request validation failed")
-                    })?;
-            let (result, _selected, _ticket) =
-                delivery.deliver_with_ticket(request, &i2pr_runtime::CancellationToken::new());
-            if !matches!(result, RouterDeliveryOutcome::Accepted) {
+        let writes = match deliver_liveness_cells(cells, delivery) {
+            Ok(writes) => writes,
+            Err(error) => {
                 self.counters.liveness_destination_probe_failures = self
                     .counters
                     .liveness_destination_probe_failures
                     .saturating_add(1);
-                return Err(BuildCoordinatorError::Coordinator(
-                    "destination liveness probe delivery was refused",
-                ));
+                return Err(error);
             }
-        }
+        };
         self.counters.liveness_destination_probes =
             self.counters.liveness_destination_probes.saturating_add(1);
-        Ok(())
+        Ok(writes)
     }
 
     /// Returns the data-plane registry holding the installed tunnel
@@ -2899,10 +2927,7 @@ impl ExploratoryBuildCoordinator {
         pending: PendingBuild,
         material: i2pr_tunnel::established::EstablishedMaterial,
     ) -> Vec<BuildCoordinatorOutcome> {
-        let now_seconds = self.now_ms / 1000;
         let direction = pending.direction;
-        let emission_transport = pending.emission_transport;
-        let first_hop_hash = pending.first_hop_hash;
         let hop_count = material.hops().len();
         if let Some(destination_id) = pending.destination_id {
             if self.established_handoffs.len() >= MAX_DESTINATION_HANDOFFS {
@@ -2918,6 +2943,23 @@ impl ExploratoryBuildCoordinator {
                 direction,
             }];
         }
+        self.install_exploratory_material(
+            direction,
+            material,
+            pending.emission_transport,
+            pending.first_hop_hash,
+        )
+    }
+
+    fn install_exploratory_material(
+        &mut self,
+        direction: BuildDirection,
+        material: i2pr_tunnel::established::EstablishedMaterial,
+        emission_transport: Option<&'static str>,
+        first_hop_hash: Hash,
+    ) -> Vec<BuildCoordinatorOutcome> {
+        let now_seconds = self.now_ms / 1000;
+        let hop_count = material.hops().len();
         let outcome = match direction {
             BuildDirection::Inbound => self
                 .pool
@@ -2928,58 +2970,75 @@ impl ExploratoryBuildCoordinator {
         };
         let slot = match outcome {
             Ok(RegisterOutcome::Inserted { slot, .. }) => slot,
-            Ok(RegisterOutcome::Duplicate { slot }) => slot,
+            Ok(RegisterOutcome::Duplicate { .. }) => {
+                return self.refuse_exploratory_registration(
+                    direction,
+                    None,
+                    "duplicate pool registration",
+                );
+            }
             Err(RegisterError::Full { kind, .. }) => {
                 self.counters.delivery_failures = self.counters.delivery_failures.saturating_add(1);
-                self.record_attempt_failure(pending.destination_id);
+                self.record_failure();
                 return vec![BuildCoordinatorOutcome::PoolRejected { direction, kind }];
             }
             Err(RegisterError::Invalid(error)) => {
-                self.counters.invalid_replies = self.counters.invalid_replies.saturating_add(1);
-                self.record_attempt_failure(pending.destination_id);
-                return vec![BuildCoordinatorOutcome::InvalidRegistration {
+                return self.refuse_exploratory_registration(
                     direction,
-                    reason: registration_error_reason(error),
-                }];
+                    None,
+                    registration_error_reason(error),
+                );
             }
         };
         let registration = match self.pool.registration(slot) {
             Some(reg) => reg.clone(),
             None => {
-                self.counters.invalid_replies = self.counters.invalid_replies.saturating_add(1);
-                return vec![BuildCoordinatorOutcome::InvalidRegistration {
+                return self.refuse_exploratory_registration(
                     direction,
-                    reason: "pool returned a slot without a registration",
-                }];
+                    Some(slot),
+                    "pool returned a slot without a registration",
+                );
             }
         };
-        self.counters.installed = self.counters.installed.saturating_add(1);
-        self.pool
-            .mark_established(slot)
-            .expect("slot was just inserted");
-        self.paused = false;
-        self.paused_until_ms = 0;
-        // The pool now owns the EstablishedMaterial; we activate
-        // the role in the registry by extracting the tunnel through
-        // the canonical activation seam. The pool entry keeps the
-        // public metadata so reply-path selection continues to
-        // work after activation.
-        let _ = direction;
-        let _ = pending;
         let tunnel = match self.pool.activate(slot) {
             Ok(tunnel) => tunnel,
             Err(error) => {
-                self.counters.invalid_replies = self.counters.invalid_replies.saturating_add(1);
-                return vec![BuildCoordinatorOutcome::InvalidRegistration {
+                return self.refuse_exploratory_registration(
                     direction,
-                    reason: registry_activation_reason(error),
-                }];
+                    Some(slot),
+                    registry_activation_reason(error),
+                );
             }
         };
-        self.activate_registry(direction, slot, tunnel, now_seconds);
+        if let Err(error) = self.activate_registry(direction, slot, tunnel, now_seconds) {
+            // Registration failed before inserting any role. Never remove a preexisting
+            // registry role, even when it collided with this newly allocated pool slot.
+            return self.refuse_exploratory_registration(
+                direction,
+                Some(slot),
+                role_activation_reason(error),
+            );
+        }
+        // Only the successfully installed role owns the new pool registration.
+        if self.pool.mark_established(slot).is_err() {
+            self.registry.remove_slot(slot);
+            return self.refuse_exploratory_registration(
+                direction,
+                Some(slot),
+                "installed role lost its pool registration",
+            );
+        }
+        self.counters.installed = self.counters.installed.saturating_add(1);
+        self.paused = false;
+        self.paused_until_ms = 0;
         if let Some(transport) = emission_transport {
             let exploratory_tunnel_count = self.exploratory_liveness_pairs().len().max(1);
-            log_exploratory_tunnel_installed(transport, first_hop_hash, exploratory_tunnel_count);
+            log_exploratory_tunnel_installed(
+                transport,
+                first_hop_hash,
+                exploratory_tunnel_count,
+                direction,
+            );
         }
         vec![BuildCoordinatorOutcome::Installed {
             slot,
@@ -2989,23 +3048,41 @@ impl ExploratoryBuildCoordinator {
         }]
     }
 
+    fn refuse_exploratory_registration(
+        &mut self,
+        direction: BuildDirection,
+        new_slot: Option<TunnelSlot>,
+        reason: &'static str,
+    ) -> Vec<BuildCoordinatorOutcome> {
+        if let Some(slot) = new_slot {
+            // The insertion is ours; remove without incrementing the pool's
+            // failure count twice. record_failure owns that accounting.
+            let _ = self.pool.remove(slot);
+        }
+        self.counters.invalid_replies = self.counters.invalid_replies.saturating_add(1);
+        self.record_failure();
+        vec![BuildCoordinatorOutcome::InvalidRegistration { direction, reason }]
+    }
+
     fn activate_registry(
         &mut self,
         direction: BuildDirection,
         slot: TunnelSlot,
         tunnel: i2pr_tunnel::established::EstablishedTunnel,
         now_seconds: u64,
-    ) {
+    ) -> Result<(), i2pr_tunnel::data_plane_registry::RegistryError> {
         let lifetime_seconds = self.lifetime_seconds;
         let expires_at_ms = now_seconds
             .saturating_add(u64::from(lifetime_seconds))
             .saturating_mul(1000);
         match direction {
-            BuildDirection::Outbound => {
-                let _ = self.registry.activate_outbound(slot, tunnel, expires_at_ms);
-            }
-            BuildDirection::Inbound => {
-                let _ = self.registry.activate_inbound(
+            BuildDirection::Outbound => self
+                .registry
+                .activate_outbound(slot, tunnel, expires_at_ms)
+                .map(|_| ()),
+            BuildDirection::Inbound => self
+                .registry
+                .activate_inbound(
                     slot,
                     tunnel,
                     REASSEMBLER_CAPACITY,
@@ -3013,8 +3090,8 @@ impl ExploratoryBuildCoordinator {
                     REASSEMBLER_EXPIRY_MS,
                     now_seconds * 1000,
                     expires_at_ms,
-                );
-            }
+                )
+                .map(|_| ()),
         }
     }
 
@@ -3448,6 +3525,18 @@ fn registry_activation_reason(error: i2pr_tunnel::pool::ActivationError) -> &'st
         i2pr_tunnel::pool::ActivationError::UnknownSlot(_) => "unknown slot",
         i2pr_tunnel::pool::ActivationError::AlreadyActivated => "slot already activated",
         i2pr_tunnel::pool::ActivationError::PlaceholderMaterial => "placeholder material",
+    }
+}
+
+fn role_activation_reason(error: i2pr_tunnel::data_plane_registry::RegistryError) -> &'static str {
+    use i2pr_tunnel::data_plane_registry::RegistryError;
+    match error {
+        RegistryError::OutboundFull => "outbound role registry full",
+        RegistryError::InboundFull => "inbound role registry full",
+        RegistryError::DuplicateOutbound(_)
+        | RegistryError::DuplicateInbound(_)
+        | RegistryError::DuplicateInboundSlot(_) => "duplicate role registry registration",
+        RegistryError::DirectionMismatch => "role registry direction mismatch",
     }
 }
 
@@ -5019,11 +5108,47 @@ mod plan_504_tests {
             "the dispatcher exposes the acknowledged identifier"
         );
 
-        // The scheduler correlates the answer **by that identifier**.
+        // A direct authenticated DeliveryStatus with the exact id is not tunnel evidence.
+        let direct = crate::tunnel_liveness::route_inbound_with_liveness(
+            &mut coordinator,
+            &mut scheduler,
+            &Ssu2InboundI2np {
+                link_id: i2pr_transport::LinkId::new(1).expect("link id"),
+                peer: i2pr_transport::PeerId::from_hash(peer(0x21).hash()),
+                bytes: bytes.clone(),
+            },
+            NOW_MS,
+        )
+        .expect("direct dispatch");
+        assert!(direct.refreshed.is_none());
+        let wrong_receive = TunnelId::new(0x902).expect("id");
+        let wrong_slot = i2pr_tunnel::pool::TunnelSlot::from_raw(1000);
+        coordinator
+            .registry_mut()
+            .activate_inbound(
+                wrong_slot,
+                inbound_tunnel(wrong_receive),
+                REASSEMBLER_CAPACITY,
+                REASSEMBLER_AGGREGATE_BYTES,
+                REASSEMBLER_EXPIRY_MS,
+                NOW_MS,
+                NOW_MS + 600_000,
+            )
+            .expect("different valid inbound role");
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id),
+            scheduler.record_tunneled_response(&coordinator, wrong_receive, probe_message_id),
+            None
+        );
+        assert_eq!(scheduler.pending_tests(), 1);
+        assert_eq!(scheduler.counters().successful_responses, 0);
+        assert_eq!(scheduler.counters().unproven_pairs, 1);
+
+        // Only the actual decrypted and reassembled cell's receive id and exact probe id agree.
+        let receive = TunnelId::new(arriving.tunnel_id).expect("actual receive id");
+        assert_eq!(
+            scheduler.record_tunneled_response(&coordinator, receive, probe_message_id),
             Some(test_id),
-            "the answer is attributed to the probe that caused it"
+            "the answer is attributed to its exact inbound role and test"
         );
         assert_eq!(
             scheduler.counters().successful_responses,
@@ -5039,15 +5164,302 @@ mod plan_504_tests {
         // An answer that carries no pending identifier is not
         // evidence and refreshes nothing.
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id ^ 0xFFFF),
+            scheduler.record_tunneled_response(&coordinator, receive, probe_message_id ^ 0xFFFF),
             None,
             "an unrelated identifier matches no pending test"
         );
         assert_eq!(
             scheduler.counters().unauthenticated_responses,
-            1,
-            "the unauthenticated answer is counted, not credited"
+            3,
+            "direct, wrong-role and unmatched answers are counted, not credited"
         );
+
+        // The production write gate is tested with controlled writer receipts, not
+        // by treating the synthetic cryptographic cell above as a socket write.
+        let new_probe = || {
+            let mut scheduler = TunnelLivenessScheduler::new(LivenessConfig::plan_185_defaults());
+            scheduler.advance_time(NOW_MS);
+            scheduler
+                .register_pair(outbound_slot, inbound_slot)
+                .unwrap();
+            scheduler.advance_time(NOW_MS + crate::tunnel_liveness::FIRST_LIVENESS_DELAY_MS + 1);
+            let LivenessAction::SendTest {
+                test_id,
+                probe_message_id,
+                ..
+            } = scheduler.drive()
+            else {
+                panic!("probe due");
+            };
+            (scheduler, test_id, probe_message_id)
+        };
+        let ticket = |rx| {
+            crate::router_i2np::RouterDeliveryTicket::from_receiver(
+                i2pr_transport::PeerId::from_hash(peer(0x21).hash()),
+                RouterDeliveryTransport::Ssu2(i2pr_transport::LinkId::new(1).unwrap()),
+                rx,
+            )
+        };
+        let now = NOW_MS + crate::tunnel_liveness::FIRST_LIVENESS_DELAY_MS + 1;
+        let (mut scheduler, id, probe_message_id) = new_probe();
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
+        let (second_tx, second_rx) = tokio::sync::oneshot::channel();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 2,
+                tickets: vec![Some(ticket(first_rx)), Some(ticket(second_rx))],
+                ..Default::default()
+            },
+        );
+        first_tx.send(true).unwrap();
+        assert_eq!(
+            scheduler.record_writer_bound_response(
+                &coordinator,
+                wrong_receive,
+                probe_message_id,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            scheduler.record_writer_bound_response(&coordinator, receive, probe_message_id, now),
+            None
+        );
+        assert_eq!(scheduler.pending_tests(), 1);
+        assert_eq!(scheduler.counters().successful_responses, 0);
+        assert_eq!(scheduler.counters().writer_confirmed_probes, 0);
+        second_tx.send(true).unwrap();
+        scheduler.settle_writer_receipts(&coordinator, now);
+        assert_eq!(scheduler.counters().writer_confirmed_probes, 1);
+        assert_eq!(scheduler.counters().successful_responses, 1);
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(
+            scheduler.record_writer_bound_response(&coordinator, receive, probe_message_id, now),
+            None
+        );
+
+        // A local writer refusal, an unknown completion, and a pending writer
+        // reaching its deadline all abandon rather than penalize the peer.
+        for outcome in [Some(false), None] {
+            let (mut scheduler, id, probe_message_id) = new_probe();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            scheduler.attach_writer_receipts(
+                id,
+                super::BuildDeliverySet {
+                    required: 1,
+                    tickets: vec![Some(ticket(rx))],
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                scheduler.record_writer_bound_response(
+                    &coordinator,
+                    receive,
+                    probe_message_id,
+                    now
+                ),
+                None
+            );
+            if let Some(value) = outcome {
+                tx.send(value).unwrap();
+            } else {
+                drop(tx);
+            }
+            scheduler.settle_writer_receipts(&coordinator, now);
+            assert_eq!(scheduler.pending_tests(), 0);
+            assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+            assert_eq!(scheduler.counters().successful_responses, 0);
+            assert_eq!(scheduler.counters().missed_responses, 0);
+        }
+        let (mut scheduler, id, _) = new_probe();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 1,
+                tickets: vec![None],
+                unobserved: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+
+        let (mut scheduler, id, _) = new_probe();
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
+        let (second_tx, second_rx) = tokio::sync::oneshot::channel();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 2,
+                tickets: vec![Some(ticket(first_rx)), Some(ticket(second_rx))],
+                ..Default::default()
+            },
+        );
+        first_tx.send(true).unwrap();
+        second_tx.send(false).unwrap();
+        scheduler.settle_writer_receipts(&coordinator, now);
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+        assert_eq!(scheduler.counters().writer_confirmed_probes, 0);
+        assert_eq!(scheduler.counters().missed_responses, 0);
+
+        let (mut scheduler, id, _) = new_probe();
+        let (_tx, rx) = tokio::sync::oneshot::channel();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 1,
+                tickets: vec![Some(ticket(rx))],
+                ..Default::default()
+            },
+        );
+        let deadline = now + crate::tunnel_liveness::LIVENESS_RESPONSE_TIMEOUT_MS;
+        scheduler.settle_writer_receipts(&coordinator, deadline);
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+        assert_eq!(scheduler.counters().missed_responses, 0);
+    }
+
+    #[test]
+    fn exploratory_activation_refusal_preserves_existing_roles_and_failure_brake() {
+        use super::{BuildCoordinatorOutcome, BuildDirection};
+        use i2pr_tunnel::{
+            data_plane_registry::{DataPlaneCapacity, DataPlaneRegistry},
+            pool::TunnelSlot,
+        };
+        let mut coordinator = ExploratoryBuildCoordinator::new(ExploratoryPoolConfig::balanced());
+        coordinator.now_ms = NOW_MS;
+        coordinator.registry = DataPlaneRegistry::new(DataPlaneCapacity::new(1, 1));
+        let existing = TunnelSlot::from_raw(0);
+        let local_receive = TunnelId::new(0x901).unwrap();
+        coordinator
+            .registry
+            .activate_inbound(
+                existing,
+                inbound_tunnel(local_receive),
+                REASSEMBLER_CAPACITY,
+                REASSEMBLER_AGGREGATE_BYTES,
+                REASSEMBLER_EXPIRY_MS,
+                NOW_MS,
+                NOW_MS + 600_000,
+            )
+            .unwrap();
+        let first_hop = outbound_tunnel().first_hop_router().hash();
+        let outcome = coordinator.install_exploratory_material(
+            BuildDirection::Outbound,
+            outbound_tunnel().into_extracted(),
+            None,
+            first_hop,
+        );
+        assert!(matches!(
+            outcome.as_slice(),
+            [BuildCoordinatorOutcome::InvalidRegistration {
+                reason: "duplicate role registry registration",
+                ..
+            }]
+        ));
+        assert_eq!(coordinator.pool.outbound_len(), 0);
+        assert_eq!(
+            coordinator.registry.inbound_slot(local_receive),
+            Some(existing)
+        );
+        assert_eq!(coordinator.counters().installed, 0);
+        assert_eq!(coordinator.pool.consecutive_failures(), 1);
+
+        // A different preexisting service role fills the registry but not the exploratory pool.
+        let occupied = TunnelSlot::from_raw(1000);
+        coordinator
+            .registry
+            .activate_outbound(occupied, outbound_tunnel(), NOW_MS + 600_000)
+            .unwrap();
+        for failures in 2..=8 {
+            let outcome = coordinator.install_exploratory_material(
+                BuildDirection::Outbound,
+                outbound_tunnel().into_extracted(),
+                None,
+                first_hop,
+            );
+            assert!(matches!(
+                outcome.as_slice(),
+                [BuildCoordinatorOutcome::InvalidRegistration {
+                    reason: "outbound role registry full",
+                    ..
+                }]
+            ));
+            assert_eq!(coordinator.pool.outbound_len(), 0);
+            assert_eq!(coordinator.registry.outbound_len(), 1);
+            assert_eq!(coordinator.registry.inbound_len(), 1);
+            assert_eq!(coordinator.counters().installed, 0);
+            assert_eq!(coordinator.pool.consecutive_failures(), failures);
+            assert_eq!(coordinator.paused, failures >= 4);
+            assert_eq!(coordinator.pool.is_paused(), failures >= 8);
+        }
+        assert!(coordinator.paused && coordinator.pool.is_paused());
+        assert!(coordinator.registry.outbound(occupied).is_some());
+        let previous = coordinator.registry.outbound_first_hop(occupied);
+        assert!(coordinator.registry.remove_outbound(occupied).is_some());
+        let installed = coordinator.install_exploratory_material(
+            BuildDirection::Outbound,
+            outbound_tunnel().into_extracted(),
+            None,
+            first_hop,
+        );
+        let [BuildCoordinatorOutcome::Installed { slot, .. }] = installed.as_slice() else {
+            panic!("new role was not installed");
+        };
+        assert_eq!(coordinator.registry.outbound_first_hop(*slot), previous);
+        assert_eq!(coordinator.pool.consecutive_failures(), 0);
+        assert!(!coordinator.paused && !coordinator.pool.is_paused());
+        assert_eq!(coordinator.counters().installed, 1);
+
+        // Duplicate material is not a new registration and must not consume the existing role.
+        let duplicate = coordinator.install_exploratory_material(
+            BuildDirection::Outbound,
+            outbound_tunnel().into_extracted(),
+            None,
+            first_hop,
+        );
+        assert!(matches!(
+            duplicate.as_slice(),
+            [BuildCoordinatorOutcome::InvalidRegistration {
+                reason: "duplicate pool registration",
+                ..
+            }]
+        ));
+        assert_eq!(coordinator.counters().installed, 1);
+        assert_eq!(coordinator.pool.outbound_len(), 1);
+        assert_eq!(coordinator.registry.outbound_first_hop(*slot), previous);
+        assert_eq!(
+            coordinator.registry.inbound_slot(local_receive),
+            Some(existing)
+        );
+        assert_eq!(coordinator.pool.consecutive_failures(), 1);
+
+        // The inbound role registry has a second collision domain, the local receive id.
+        let inbound = inbound_tunnel(local_receive);
+        let inbound_first_hop = inbound.first_hop_router().hash();
+        let duplicate_receive = coordinator.install_exploratory_material(
+            BuildDirection::Inbound,
+            inbound.into_extracted(),
+            None,
+            inbound_first_hop,
+        );
+        assert!(matches!(
+            duplicate_receive.as_slice(),
+            [BuildCoordinatorOutcome::InvalidRegistration {
+                reason: "duplicate role registry registration",
+                ..
+            }]
+        ));
+        assert_eq!(coordinator.pool.inbound_len(), 0);
+        assert_eq!(
+            coordinator.registry.inbound_slot(local_receive),
+            Some(existing)
+        );
+        assert_eq!(coordinator.registry.outbound_first_hop(*slot), previous);
+        assert_eq!(coordinator.counters().installed, 1);
+        assert_eq!(coordinator.pool.consecutive_failures(), 2);
     }
 
     #[test]

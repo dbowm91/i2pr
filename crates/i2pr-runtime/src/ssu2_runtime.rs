@@ -1502,6 +1502,14 @@ pub struct Ssu2Snapshot {
     pub handshake_timeouts: u64,
     /// Sessions promoted through the manager (both directions).
     pub sessions_established: u64,
+    /// Locally promoted sessions using the authenticated classical handshake (wire version 2).
+    pub sessions_established_classical: u64,
+    /// Locally promoted sessions using authenticated hybrid ML-KEM-512 (wire version 3).
+    pub sessions_established_mlkem512: u64,
+    /// Locally promoted sessions using authenticated hybrid ML-KEM-768 (wire version 4).
+    pub sessions_established_mlkem768: u64,
+    /// Locally promoted sessions with any unrecognized authenticated version.
+    pub sessions_established_unknown: u64,
     /// Sessions closed and released (both directions).
     pub sessions_closed: u64,
     /// Duplicate-link promotions resolved without disturbing live links.
@@ -2230,6 +2238,10 @@ struct ServiceCounters {
     replay_rejections: AtomicU64,
     handshake_timeouts: AtomicU64,
     sessions_established: AtomicU64,
+    sessions_established_classical: AtomicU64,
+    sessions_established_mlkem512: AtomicU64,
+    sessions_established_mlkem768: AtomicU64,
+    sessions_established_unknown: AtomicU64,
     sessions_closed: AtomicU64,
     duplicate_resolutions: AtomicU64,
     i2np_received: AtomicU64,
@@ -3281,6 +3293,18 @@ impl Ssu2RuntimeService {
             replay_rejections: counters.replay_rejections.load(Ordering::Relaxed),
             handshake_timeouts: counters.handshake_timeouts.load(Ordering::Relaxed),
             sessions_established: counters.sessions_established.load(Ordering::Relaxed),
+            sessions_established_classical: counters
+                .sessions_established_classical
+                .load(Ordering::Relaxed),
+            sessions_established_mlkem512: counters
+                .sessions_established_mlkem512
+                .load(Ordering::Relaxed),
+            sessions_established_mlkem768: counters
+                .sessions_established_mlkem768
+                .load(Ordering::Relaxed),
+            sessions_established_unknown: counters
+                .sessions_established_unknown
+                .load(Ordering::Relaxed),
             sessions_closed: counters.sessions_closed.load(Ordering::Relaxed),
             duplicate_resolutions: counters.duplicate_resolutions.load(Ordering::Relaxed),
             i2np_received: counters.i2np_received.load(Ordering::Relaxed),
@@ -7472,11 +7496,33 @@ impl Ssu2RuntimeService {
             .entry(record.peer)
             .or_default()
             .insert(record.link_id);
+        let counters = &self.shared.counters;
+        let direction = record.direction;
+        let handshake_version = record.handshake_version;
+        let (mode, count) = match handshake_version {
+            constants::SSU2_VERSION => {
+                ("classical_x25519", &counters.sessions_established_classical)
+            }
+            constants::SSU2_VERSION_HYBRID_MLKEM512 => {
+                ("x25519_mlkem512", &counters.sessions_established_mlkem512)
+            }
+            constants::SSU2_VERSION_HYBRID_MLKEM768 => {
+                ("x25519_mlkem768", &counters.sessions_established_mlkem768)
+            }
+            _ => ("unknown", &counters.sessions_established_unknown),
+        };
         state.active.insert(record.link_id, record);
-        self.shared
-            .counters
+        counters
             .sessions_established
             .fetch_add(1, Ordering::Relaxed);
+        count.fetch_add(1, Ordering::Relaxed);
+        tracing::info!(
+            transition = "ssu2_authenticated_session_promoted",
+            direction = ?direction,
+            handshake_version,
+            key_agreement = mode,
+            "SSU2 authenticated session promoted locally"
+        );
     }
 
     /// Promotes a completed outbound handshake: builds the session,
@@ -13494,8 +13540,13 @@ mod tests {
         assert_eq!(b.service.local_router_info_generation(), 1);
         assert_eq!(a.service.snapshot().active_sessions, 1);
         assert_eq!(b.service.snapshot().active_sessions, 1);
-        assert_eq!(a.service.snapshot().sessions_established, 1);
-        assert_eq!(b.service.snapshot().sessions_established, 1);
+        for snapshot in [a.service.snapshot(), b.service.snapshot()] {
+            assert_eq!(snapshot.sessions_established, 1);
+            assert_eq!(snapshot.sessions_established_classical, 1);
+            assert_eq!(snapshot.sessions_established_mlkem512, 0);
+            assert_eq!(snapshot.sessions_established_mlkem768, 0);
+            assert_eq!(snapshot.sessions_established_unknown, 0);
+        }
         let c = start_path_fixture(make_path_keys()).await;
         path_dial(&c, &b.keys, b.addr()).await;
         wait_for_snapshot(

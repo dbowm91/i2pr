@@ -222,6 +222,24 @@ fn coordinator() -> ExploratoryBuildCoordinator {
     coordinator
 }
 
+fn install_expected_inbound(coordinator: &mut ExploratoryBuildCoordinator) -> TunnelId {
+    let receive = TunnelId::new(0x0300).unwrap();
+    let tunnel = inbound_material().into_established_tunnel().unwrap();
+    coordinator
+        .registry_mut()
+        .activate_inbound(
+            INBOUND_SLOT,
+            tunnel,
+            i2pr_daemon::exploratory_build::REASSEMBLER_CAPACITY,
+            i2pr_daemon::exploratory_build::REASSEMBLER_AGGREGATE_BYTES,
+            i2pr_daemon::exploratory_build::REASSEMBLER_EXPIRY_MS,
+            NOW_MS,
+            NOW_MS + 600_000,
+        )
+        .expect("expected inbound role");
+    receive
+}
+
 /// Builds a scheduler with the lane's one registered pair.
 fn scheduler_with_one_pair() -> TunnelLivenessScheduler {
     let mut scheduler = TunnelLivenessScheduler::new(LivenessConfig::plan_185_defaults());
@@ -392,11 +410,18 @@ fn a_matching_authenticated_response_refreshes_the_pair_and_advances_the_success
         "the dispatcher must carry the acknowledged message id out"
     );
     assert!(
-        outcome.refreshed.is_some(),
-        "the matching response must refresh the pending test"
+        outcome.refreshed.is_none(),
+        "a direct response cannot prove the pair"
+    );
+    assert_eq!(scheduler.pending_tests(), 1);
+    let receive = install_expected_inbound(&mut coordinator);
+    assert!(
+        scheduler
+            .record_tunneled_response(&coordinator, receive, probe_message_id)
+            .is_some()
     );
     assert_eq!(scheduler.counters().successful_responses, 1);
-    assert_eq!(scheduler.counters().unauthenticated_responses, 0);
+    assert_eq!(scheduler.counters().unauthenticated_responses, 1);
     assert_eq!(
         scheduler.counters().unproven_pairs,
         0,
@@ -416,9 +441,9 @@ fn a_matching_authenticated_response_refreshes_the_pair_and_advances_the_success
 fn a_response_carrying_an_unmatched_id_is_not_credited() {
     let mut coordinator = coordinator();
     let mut scheduler = scheduler_with_one_pair();
-    drive_first_test(&mut scheduler);
+    let probe_message_id = drive_first_test(&mut scheduler);
 
-    let unmatched = LIVENESS_PROBE_MESSAGE_ID_BASE.saturating_add(0x100);
+    let unmatched = probe_message_id ^ 1;
     let inbound = delivery_status_inbound(unmatched, NOW_MS);
     let outcome = route_inbound_with_liveness(&mut coordinator, &mut scheduler, &inbound, NOW_MS)
         .expect("the inbound route must succeed");
@@ -497,10 +522,13 @@ fn a_proven_pair_that_misses_two_consecutive_responses_is_removed_and_the_coordi
     let mut scheduler = scheduler_with_one_pair();
     let probe_message_id = drive_first_test(&mut scheduler);
 
-    // The peer answers once, so the pair becomes proven.
-    let inbound = delivery_status_inbound(probe_message_id, NOW_MS);
-    route_inbound_with_liveness(&mut coordinator, &mut scheduler, &inbound, NOW_MS)
-        .expect("the inbound route must succeed");
+    // The expected inbound role delivers the answer, so the pair becomes proven.
+    let receive = install_expected_inbound(&mut coordinator);
+    assert!(
+        scheduler
+            .record_tunneled_response(&coordinator, receive, probe_message_id)
+            .is_some()
+    );
     assert_eq!(scheduler.counters().unproven_pairs, 0);
 
     // The peer then stops answering.

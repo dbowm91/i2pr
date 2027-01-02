@@ -41,6 +41,10 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use i2pr_crypto::verify_signature;
 use i2pr_proto::streaming::{
@@ -210,12 +214,18 @@ pub enum StreamingManagerError {
     Config(String),
     #[error("streaming manager connection table full")]
     ConnectionTableFull,
+    #[error("destination stream identifier space exhausted")]
+    StreamIdSpaceExhausted,
     #[error("streaming manager listener backlog full")]
     ListenerBacklogFull,
     #[error("streaming manager port already in use")]
     PortAlreadyInUse,
     #[error("streaming manager unknown connection")]
     UnknownConnection,
+    #[error("streaming packet authenticated peer differs from the connection owner")]
+    PeerDestinationMismatch,
+    #[error("streaming packet peer receive identifier is unbound or mismatched")]
+    PeerStreamIdMismatch,
     #[error("streaming manager invalid connection state")]
     InvalidConnectionState,
     #[error("no streaming listener matches destination port {destination_port}")]
@@ -325,6 +335,8 @@ pub struct StreamingManager {
     /// Next inbound stream ID candidate (the id we assign as our
     /// `local_receive_stream_id`).
     next_inbound_stream_id: u32,
+    /// Issued ordinal shared by the two managers of a paired destination.
+    paired_stream_ids: Option<Arc<AtomicU64>>,
     /// In-order application bytes delivered by processed inbound
     /// packets, awaiting the runtime drain.
     pending_delivered: VecDeque<DeliveredApplicationBytes>,
@@ -410,6 +422,7 @@ impl StreamingManager {
             next_connection_id: 1,
             // The non-zero range is canonical for I2P Streaming.
             next_inbound_stream_id: 0x8000_0000,
+            paired_stream_ids: None,
             pending_delivered: VecDeque::new(),
             pending_bytes_by_connection: BTreeMap::new(),
             choking_connections: BTreeSet::new(),
@@ -423,6 +436,25 @@ impl StreamingManager {
             ack_generation: AckGenerationAccounting::default(),
             lease_replacements_used: BTreeMap::new(),
         }
+    }
+
+    /// Creates two managers belonging to the same local Destination.
+    /// Both allocate from one nonzero identifier space without reuse.
+    pub fn new_paired(config: StreamingConfig) -> (Self, Self) {
+        let issued = Arc::new(AtomicU64::new(0));
+        let mut first = Self::new(config.clone());
+        let mut second = Self::new(config);
+        first.paired_stream_ids = Some(Arc::clone(&issued));
+        second.paired_stream_ids = Some(issued);
+        (first, second)
+    }
+
+    /// Temporarily takes delivery state while keeping the same paired
+    /// identifier owner in the empty replacement.
+    pub fn take_for_delivery(&mut self) -> Self {
+        let mut replacement = Self::new(self.config.clone());
+        replacement.paired_stream_ids = self.paired_stream_ids.clone();
+        std::mem::replace(self, replacement)
     }
 
     /// Returns the manager configuration.
@@ -646,9 +678,9 @@ impl StreamingManager {
             });
         }
 
+        let local_receive_stream_id = self.allocate_inbound_stream_id()?;
         let connection_id = ConnectionId::new(self.next_connection_id);
         self.next_connection_id = self.next_connection_id.saturating_add(1);
-        let local_receive_stream_id = self.allocate_inbound_stream_id();
         // Originator SYN uses `sendStreamId = 0` until
         // the peer supplies the id via the SYN response.
         let request = self.build_syn_packet(
@@ -711,7 +743,18 @@ impl StreamingManager {
         })
     }
 
-    fn allocate_inbound_stream_id(&mut self) -> u32 {
+    fn allocate_inbound_stream_id(&mut self) -> Result<u32, StreamingManagerError> {
+        if let Some(issued) = &self.paired_stream_ids {
+            let space = u64::from(u32::MAX);
+            let ordinal = issued
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                    (n < space).then(|| n + 1)
+                })
+                .map_err(|_| StreamingManagerError::StreamIdSpaceExhausted)?;
+            // Traverse every nonzero u32 exactly once, starting at the
+            // existing initial value. No manager-specific wire partition.
+            return Ok(((ordinal + 0x7fff_ffff) % space + 1) as u32);
+        }
         let mut candidate = self.next_inbound_stream_id;
         while self.inbound_by_stream.contains_key(&candidate)
             || self.outbound_by_stream.contains_key(&candidate)
@@ -719,7 +762,7 @@ impl StreamingManager {
             candidate = candidate.wrapping_add(1);
         }
         self.next_inbound_stream_id = candidate.wrapping_add(1);
-        candidate
+        Ok(candidate)
     }
 
     /// Encodes, signs, and wraps one signed streaming packet
@@ -863,7 +906,7 @@ impl StreamingManager {
         remote_port: u16,
         advertised_max_payload: u16,
     ) -> Result<TransportSendRequest, StreamingManagerError> {
-        let local_receive_stream_id = self.allocate_inbound_stream_id();
+        let local_receive_stream_id = self.allocate_inbound_stream_id()?;
         self.build_syn_packet(
             local_dest,
             remote,
@@ -1345,15 +1388,33 @@ impl StreamingManager {
             ));
         }
 
+        let signed_peer_hash = match destination.hash().map_err(StreamingManagerError::I2npCodec) {
+            Ok(hash) => hash,
+            Err(error) => {
+                self.note_syn_ingress_rejected(SynIngressRejectCause::Validation);
+                return Err(error);
+            }
+        };
+        if signed_peer_hash.as_bytes() != from_destination_hash {
+            self.note_syn_ingress_rejected(SynIngressRejectCause::Validation);
+            return Err(StreamingManagerError::PeerDestinationMismatch);
+        }
+
         // Allocate a new inbound connection. The originator's
         // `receiveStreamId` is the id they want us to use in our
         // `sendStreamId`; from our perspective that's their
         // `remote_stream_id` (which we send to them as
         // `receiveStreamId`). The peer signing key is retained so
         // later signed control packets can verify without FROM.
+        let local_receive_stream_id = match self.allocate_inbound_stream_id() {
+            Ok(id) => id,
+            Err(error) => {
+                self.note_syn_ingress_rejected(SynIngressRejectCause::Validation);
+                return Err(error);
+            }
+        };
         let connection_id = ConnectionId::new(self.next_connection_id);
         self.next_connection_id = self.next_connection_id.saturating_add(1);
-        let local_receive_stream_id = self.allocate_inbound_stream_id();
         let remote_send_stream_id = packet.receive_stream_id;
         let remote_advertised_max = packet.options.max_payload_size;
         let mut conn = StreamingConnection::new_inbound(
@@ -1523,7 +1584,6 @@ impl StreamingManager {
         Ok(request)
     }
 
-    #[allow(unused_variables)]
     fn handle_inbound_syn_response(
         &mut self,
         packet: &StreamingPacket,
@@ -1569,11 +1629,19 @@ impl StreamingManager {
         verify_signature(destination.signing_key(), &preimage, &signature_value)
             .map_err(|_| StreamingManagerError::Codec(StreamingPacketError::SignatureInvalid))?;
 
+        let signed_peer_hash = destination
+            .hash()
+            .map_err(StreamingManagerError::I2npCodec)?;
         let remote_max = packet.options.max_payload_size;
         let conn = self
             .connections
             .get_mut(&connection_id)
             .ok_or(StreamingManagerError::UnknownConnection)?;
+        if signed_peer_hash.as_bytes() != from_destination_hash
+            || conn.peer_destination_hash() != from_destination_hash
+        {
+            return Err(StreamingManagerError::PeerDestinationMismatch);
+        }
         if let Some(max) = remote_max {
             conn.set_remote_advertised_max_payload(max);
         }
@@ -1604,7 +1672,7 @@ impl StreamingManager {
         })
     }
 
-    #[allow(clippy::too_many_arguments, unused_variables)]
+    #[allow(clippy::too_many_arguments)]
     fn handle_data_packet(
         &mut self,
         packet: &StreamingPacket,
@@ -1627,12 +1695,19 @@ impl StreamingManager {
                 StreamingPacketError::ResetMissingSignature,
             ));
         }
-        let peer_signing_key = self
+        let connection = self
             .connections
             .get(&connection_id)
-            .ok_or(StreamingManagerError::UnknownConnection)?
-            .peer_signing_key()
-            .clone();
+            .ok_or(StreamingManagerError::UnknownConnection)?;
+        if connection.peer_destination_hash() != from_destination_hash {
+            return Err(StreamingManagerError::PeerDestinationMismatch);
+        }
+        if connection.remote_stream_id() == 0
+            || connection.remote_stream_id() != packet.receive_stream_id
+        {
+            return Err(StreamingManagerError::PeerStreamIdMismatch);
+        }
+        let peer_signing_key = connection.peer_signing_key().clone();
 
         // Verify any signed packet (CLOSE / RESET / signed data)
         // against the retained peer identity.
@@ -2862,6 +2937,91 @@ mod tests {
         DestinationIdentity::generate(&mut rng).expect("destination identity")
     }
 
+    #[test]
+    fn paired_stream_id_owner_survives_checkout_and_exhausts_without_reuse() {
+        use super::StreamingManagerError;
+        use std::sync::atomic::Ordering;
+
+        let (mut canonical, mut mirror) = StreamingManager::new_paired(StreamingConfig::balanced());
+        let local = destination(0x4871);
+        let peer = destination(0x4872);
+        let remote_for = |identity: &DestinationIdentity| RemoteDestination {
+            destination_hash: *identity.id().as_hash().as_bytes(),
+            signing_public_key: identity.destination().signing_key().clone(),
+            static_public_key: identity.static_public_bytes(),
+        };
+        let remote_ref = remote_for(&peer);
+        let local_ref = remote_for(&local);
+        let mut rng = ChaCha8Rng::seed_from_u64(0x4873);
+
+        for (manager, expected) in [(&mut canonical, 0x8000_0000), (&mut mirror, 0x8000_0001)] {
+            assert_eq!(
+                manager
+                    .build_probe_syn_request(&local, &remote_ref, 0, 0, 1024)
+                    .unwrap()
+                    .receive_stream_id,
+                expected
+            );
+        }
+        let mut checked_out = mirror.take_for_delivery();
+        assert_eq!(mirror.allocate_inbound_stream_id().unwrap(), 0x8000_0002);
+        assert_eq!(
+            checked_out.allocate_inbound_stream_id().unwrap(),
+            0x8000_0003
+        );
+        mirror = checked_out;
+        assert_eq!(canonical.allocate_inbound_stream_id().unwrap(), 0x8000_0004);
+
+        let issued = canonical.paired_stream_ids.as_ref().unwrap().clone();
+        issued.store(u64::from(u32::MAX - 0x8000_0000), Ordering::Relaxed);
+        assert_eq!(canonical.allocate_inbound_stream_id().unwrap(), u32::MAX);
+        assert_eq!(mirror.allocate_inbound_stream_id().unwrap(), 1);
+        issued.store(u64::from(u32::MAX) - 1, Ordering::Relaxed);
+        assert_eq!(mirror.allocate_inbound_stream_id().unwrap(), 0x7fff_ffff);
+        let before_connection_id = canonical.next_connection_id;
+        assert!(matches!(
+            canonical.connect(&local, &remote_ref, 0, 0, 1024, NOW_MS, &mut rng),
+            Err(StreamingManagerError::StreamIdSpaceExhausted)
+        ));
+        assert_eq!(canonical.next_connection_id, before_connection_id);
+        assert_eq!(canonical.connection_count(), 0);
+        assert!(canonical.drain_outbound().is_empty());
+        assert!(matches!(
+            mirror.build_probe_syn_request(&local, &remote_ref, 0, 0, 1024),
+            Err(StreamingManagerError::StreamIdSpaceExhausted)
+        ));
+
+        let mut originator = StreamingManager::new(StreamingConfig::balanced());
+        originator
+            .connect(&peer, &local_ref, 0, 0, 1024, NOW_MS, &mut rng)
+            .unwrap();
+        let syn = originator.drain_outbound().pop().unwrap();
+        let decoded = decode_client_payload(
+            &syn.application_payload,
+            i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+        )
+        .unwrap();
+        mirror.listen(0).unwrap();
+        let before_connection_id = mirror.next_connection_id;
+        assert!(matches!(
+            mirror.process_inbound_packet(
+                &decoded.payload,
+                &remote_ref.destination_hash,
+                &local,
+                0,
+                0,
+                NOW_MS
+            ),
+            Err(StreamingManagerError::StreamIdSpaceExhausted)
+        ));
+        assert_eq!(mirror.next_connection_id, before_connection_id);
+        assert_eq!(mirror.connection_count(), 0);
+        assert_eq!(mirror.listener_backlog(0), 0);
+        assert!(mirror.drain_outbound().is_empty());
+        assert_eq!(mirror.syn_ingress().observed, 1);
+        assert_eq!(mirror.syn_ingress().accepted, 0);
+    }
+
     fn raw_data_packet(send_stream_id: u32, receive_stream_id: u32, sequence: u32) -> Vec<u8> {
         encode_streaming_packet(
             &StreamingPacketBuilder {
@@ -2955,6 +3115,21 @@ mod tests {
             panic!("expected outbound SYN");
         };
         manager.drain_outbound();
+        let tracked = manager.tracked_retransmit_count();
+        let early = raw_ack_only_packet(receive_stream_id, REMOTE_STREAM_ID);
+        assert!(matches!(
+            manager.process_inbound_packet(
+                &early,
+                &remote.destination_hash,
+                &local,
+                REMOTE_PORT,
+                LOCAL_PORT,
+                NOW_MS
+            ),
+            Err(super::StreamingManagerError::PeerStreamIdMismatch)
+        ));
+        assert_eq!(manager.tracked_retransmit_count(), tracked);
+        assert_eq!(manager.pending_ack_count(), 0);
 
         let connection = manager
             .get_connection_mut(connection_id)
@@ -2968,7 +3143,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -2990,7 +3165,7 @@ mod tests {
         let observation = manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -3969,21 +4144,19 @@ mod tests {
 
     #[test]
     fn data_packet_ingress_counts_accepted_payload_on_established_connection() {
-        let (mut manager, local, _, receive_stream_id) = established_outbound(0x1352_0001);
+        let (mut manager, local, connection_id, receive_stream_id) =
+            established_outbound(0x1352_0001);
+        let peer_hash = *manager
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         assert_eq!(
             manager.data_packet_ingress(),
             DataPacketIngressAccounting::default()
         );
         let packet = raw_data_packet_with_payload(receive_stream_id, REMOTE_STREAM_ID, 1, 64);
         manager
-            .process_inbound_packet(
-                &packet,
-                &[0_u8; 32],
-                &local,
-                REMOTE_PORT,
-                LOCAL_PORT,
-                NOW_MS,
-            )
+            .process_inbound_packet(&packet, &peer_hash, &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
             .expect("data accepted");
         let accounting = manager.data_packet_ingress();
         assert_eq!(accounting.observed, 1);
@@ -4055,19 +4228,17 @@ mod tests {
 
     #[test]
     fn data_packet_buffered_out_of_order_admits_payload() {
-        let (mut manager, local, _, receive_stream_id) = established_outbound(0x1352_0004);
+        let (mut manager, local, connection_id, receive_stream_id) =
+            established_outbound(0x1352_0004);
+        let peer_hash = *manager
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         // Sequence 2 arrives with sequence 1 still missing: held in
         // the reorder buffer, not delivered, but its payload arrived.
         let packet = raw_data_packet_with_payload(receive_stream_id, REMOTE_STREAM_ID, 2, 32);
         manager
-            .process_inbound_packet(
-                &packet,
-                &[0_u8; 32],
-                &local,
-                REMOTE_PORT,
-                LOCAL_PORT,
-                NOW_MS,
-            )
+            .process_inbound_packet(&packet, &peer_hash, &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
             .expect("out-of-order data buffered");
         assert_eq!(manager.pending_delivered_len(), 0);
         let accounting = manager.data_packet_ingress();
@@ -4270,10 +4441,17 @@ mod tests {
         // A duplicate must re-arm the standalone ACK
         // immediately (coalesced), otherwise a single lost ACK
         // strands the sender window forever.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let first = raw_data_packet(receive_stream_id, REMOTE_STREAM_ID, 1);
         manager
-            .process_inbound_packet(&first, &[0_u8; 32], &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
+            .process_inbound_packet(
+                &first,
+                &remote.destination_hash,
+                &local,
+                REMOTE_PORT,
+                LOCAL_PORT,
+                NOW_MS,
+            )
             .expect("first delivery");
         // Delayed-ACK deadline is in the future: nothing due now.
         assert!(manager.poll_acks(NOW_MS).is_empty());
@@ -4282,7 +4460,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &first,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4344,6 +4522,11 @@ mod tests {
         local: &DestinationIdentity,
         receive_stream_id: u32,
     ) -> (usize, usize) {
+        let connection_id = manager.lookup_outbound(receive_stream_id).unwrap();
+        let peer_hash = *manager
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         let window = manager.config().max_recv_window_packets as usize;
         let per_packet = crate::streaming::config::MAX_PACKET_PAYLOAD_BYTES;
         for sequence in 1..=(window as u32) {
@@ -4354,14 +4537,7 @@ mod tests {
                 per_packet,
             );
             manager
-                .process_inbound_packet(
-                    &packet,
-                    &[0_u8; 32],
-                    local,
-                    REMOTE_PORT,
-                    LOCAL_PORT,
-                    NOW_MS,
-                )
+                .process_inbound_packet(&packet, &peer_hash, local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
                 .expect("in-order delivery");
         }
         (window, per_packet)
@@ -4498,7 +4674,7 @@ mod tests {
         // (`.../impl/ConnectionPacketHandler.java:145-161`).
         use i2pr_proto::streaming::{DELAY_CHOKE, FLAG_DELAY_REQUESTED};
 
-        let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, connection_id, receive_stream_id) = established_pair();
         let cap = manager.delivered_cap_bytes();
         let (window, per_packet) =
             fill_inbound_buffer_to_cap(&mut manager, &local, receive_stream_id);
@@ -4516,7 +4692,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &overflow,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4577,13 +4753,13 @@ mod tests {
         // request (delay value 0) is honoured on the reference's
         // schedule — it is emitted at once, not deferred to the
         // delayed-ACK deadline.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let packet =
             raw_data_packet_with_immediate_ack_request(receive_stream_id, REMOTE_STREAM_ID, 1);
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4613,12 +4789,12 @@ mod tests {
         // plain-ACK control form (sequence 0 without SYNCHRONIZE)
         // never enters the application receive window and never
         // schedules an acknowledgement.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let packet = raw_ack_only_packet(receive_stream_id, REMOTE_STREAM_ID);
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4640,7 +4816,7 @@ mod tests {
         // Stage 2 (ACK generated): acknowledgements the manager
         // produced, with `no_ack_emitted` as a permanent negative
         // control.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let before_ingress = manager.data_packet_ingress();
         let before_ack = manager.ack_generation();
 
@@ -4653,7 +4829,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4688,7 +4864,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &control,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4705,10 +4881,17 @@ mod tests {
 
     #[test]
     fn remove_connection_purges_undrained_accounting() {
-        let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, connection_id, receive_stream_id) = established_pair();
         let first = raw_data_packet(receive_stream_id, REMOTE_STREAM_ID, 1);
         manager
-            .process_inbound_packet(&first, &[0_u8; 32], &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
+            .process_inbound_packet(
+                &first,
+                &remote.destination_hash,
+                &local,
+                REMOTE_PORT,
+                LOCAL_PORT,
+                NOW_MS,
+            )
             .expect("delivery");
         assert_eq!(manager.pending_bytes_for(connection_id), 1);
         assert_eq!(manager.pending_delivered_len(), 1);

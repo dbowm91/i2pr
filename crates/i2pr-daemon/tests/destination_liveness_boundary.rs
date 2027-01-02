@@ -134,14 +134,17 @@ const SAME_PEER_PRECONDITION: &str = "gateway != outbound_first_hop";
 /// has never answered — removes this token and trips rule 11.
 const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 
-/// The pinned SHA-256 digests of the guard and lane.
-///
-/// The rule is that the exploratory role's behaviour must not change. The
-/// digests make that claim checkable rather than asserted.
-const PLAN_504_GUARD_SHA256: &str =
-    "3007ecf545650e7a393b622a6c138d18c09f0819ae3b573832f5d9e24a5533d1";
-const PLAN_504_LANE_SHA256: &str =
-    "e54ee78f1e0d809856bbc8f1e14ee347caa9bdeb3fe40ff3e8fcfcc5b8d5a14f";
+/// The historical Plan 504 guard (3007ecf545650e7a393b622a6c138d18c09f0819ae3b573832f5d9e24a5533d1)
+/// and lane (e54ee78f1e0d809856bbc8f1e14ee347caa9bdeb3fe40ff3e8fcfcc5b8d5a14f)
+/// allowed direct DeliveryStatus to prove a tunnel. Their explicit successors
+/// require the expected inbound role and reject direct or stale correlations.
+const LIVENESS_ROLE_BOUND_GUARD_SHA256: &str =
+    "3bd66b7b35deb4192918ea9978e4ba8b90c0470f8faea9d166eb9fed638f1221";
+/// The role-bound lane (b294b9cab6df8648151a81787afdf130779fde73c192d9c78ea56dc5f49774e1)
+/// used a fixed unmatched identifier. The randomized-ID successor flips one
+/// bit of the issued identifier instead, preserving the same negative witness.
+const LIVENESS_RANDOM_ID_LANE_SHA256: &str =
+    "14c7688791cbc2ea51dc0733f6e28d161e9d214c1bcb24a342a0904e1f7b2b6a";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -428,10 +431,19 @@ fn the_destination_probe_is_composed_through_the_canonical_seam() {
         check_body_contains(
             &source,
             "emit_destination_liveness_probe",
-            "deliver_with_ticket("
+            "deliver_liveness_cells("
         ),
         None,
-        "the destination probe must be delivered through the canonical seam"
+        "the destination probe must use the shared liveness delivery seam"
+    );
+    assert_eq!(
+        check_body_contains_all(
+            &source,
+            "deliver_liveness_cells",
+            &["deliver_with_ticket(", "writes.tickets.push(ticket)"],
+        ),
+        None,
+        "the canonical seam must deliver and retain its actual writer receipts"
     );
 }
 
@@ -529,22 +541,22 @@ fn the_failure_decision_carries_no_peer_identity() {
     );
 }
 
-/// Rule 14: the guard and lane are byte-identical.
+/// Rule 14: the role-bound successor guard and lane are byte-identical.
 #[test]
-fn the_predecessors_guard_and_lane_are_byte_identical() {
+fn the_role_bound_successor_guard_and_lane_are_byte_identical() {
     assert_eq!(
         sha256_hex(&bytes_of(
             "crates/i2pr-daemon/tests/tunnel_liveness_boundary.rs"
         )),
-        PLAN_504_GUARD_SHA256,
-        "Plan 504's guard must stay byte-identical"
+        LIVENESS_ROLE_BOUND_GUARD_SHA256,
+        "the role-bound successor guard must stay byte-identical"
     );
     assert_eq!(
         sha256_hex(&bytes_of(
             "crates/i2pr-daemon/tests/tunnel_liveness_live.rs"
         )),
-        PLAN_504_LANE_SHA256,
-        "Plan 504's lane must stay byte-identical"
+        LIVENESS_RANDOM_ID_LANE_SHA256,
+        "the randomized-ID successor lane must stay byte-identical"
     );
 }
 
@@ -798,7 +810,7 @@ fn emit_destination_liveness_probe(&mut self, slot: Slot) -> Result<(), Error> {
         check_body_contains(
             never_delivered,
             "emit_destination_liveness_probe",
-            "deliver_with_ticket("
+            "deliver_liveness_cells("
         )
         .is_some(),
         "rule 6 must detect a probe that is never delivered"

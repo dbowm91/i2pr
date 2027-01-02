@@ -122,7 +122,7 @@ fn complete_syn_handshake(
     alice
         .process_inbound_packet(
             &syn_response_streaming,
-            &alice_remote.destination_hash,
+            bob_dest.id().as_hash().as_bytes(),
             alice_dest,
             REMOTE_PORT,
             LOCAL_PORT,

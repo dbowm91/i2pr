@@ -458,6 +458,21 @@ fn the_scheduler_matches_on_the_acknowledged_id() {
         None,
         "the scheduler must match the acknowledged id against the pending probe"
     );
+    assert_eq!(
+        check_body_contains(
+            &source,
+            "record_authenticated_response",
+            "Some(test.inbound_slot) == inbound_slot"
+        ),
+        None,
+        "the scheduler must match the exact pending inbound role"
+    );
+    let product = source_of("crates/i2pr-daemon/src/service_product.rs");
+    assert_eq!(
+        check_body_contains(&product, "sync_liveness_pairs", "current != inbound"),
+        None,
+        "the exploratory pair must detect an inbound replacement"
+    );
 }
 
 /// Rule 11: the seam reads the acknowledged id out of the dispatcher outcome.

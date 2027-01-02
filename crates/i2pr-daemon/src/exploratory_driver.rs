@@ -1944,6 +1944,45 @@ mod exploratory_driver_tests {
             .expect("the pair must register");
         assert_eq!(scheduler.active_pairs(), 1);
 
+        // Drive a real liveness cell through the authenticated loopback SSU2 writer.
+        // This responder is a build fixture, not a liveness endpoint, so no remote
+        // response or path health is inferred from the write receipt.
+        scheduler.advance_time(wall_ms() + crate::tunnel_liveness::FIRST_LIVENESS_DELAY_MS + 1);
+        let crate::tunnel_liveness::LivenessAction::SendTest {
+            test_id,
+            probe_message_id,
+            ..
+        } = scheduler.drive()
+        else {
+            panic!("liveness probe due");
+        };
+        let write = coordinator
+            .emit_liveness_probe(
+                outbound_slot,
+                inbound_slot,
+                probe_message_id,
+                wall_ms(),
+                &delivery,
+                &mut rng,
+            )
+            .expect("probe admitted");
+        scheduler.attach_writer_receipts(test_id, write);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                scheduler.settle_writer_receipts(&coordinator, wall_ms());
+                if scheduler.counters().writer_confirmed_probes == 1 {
+                    break;
+                }
+                assert_eq!(scheduler.counters().writer_unproven_probes, 0);
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("actual UDP writer completion");
+        assert_eq!(scheduler.counters().successful_responses, 0);
+        assert_eq!(scheduler.counters().unproven_pairs, 1);
+        assert!(scheduler.abandon_test(test_id));
+
         // The profile store received the observation.
         let profile = profiles
             .with(|participation| participation.store().profile(&peer_key).cloned())
