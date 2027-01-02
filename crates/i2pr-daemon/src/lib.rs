@@ -872,6 +872,12 @@ fn build_daemon_graph_inner(
     if !has_enabled_service_tunnels {
         service_lifecycle.set_status(crate::service_lifecycle::LifecycleStatus::NoGroups);
     }
+    if config.ssu2.enabled {
+        service_lifecycle.expect_ssu2_sessions();
+    }
+    if config.ssu2.enabled && config.transit.participation {
+        service_lifecycle.note_transit_registrations(None);
+    }
     if has_enabled_service_tunnels && bootstrap.is_none() {
         return Err(DaemonError::RuntimeSupervisorFailed(
             "enabled service tunnels require the normal-daemon Destination-group provider, which is not active"
@@ -1130,6 +1136,7 @@ fn build_daemon_graph_inner(
         config,
         bootstrap.clone(),
         Arc::clone(&participation),
+        group_lifecycle.clone(),
     )?;
 
     // NTCP2 and SSU2 feed one bounded router-I2NP ingress owner. Keeping
@@ -1151,6 +1158,13 @@ fn build_daemon_graph_inner(
     let ntcp2_delivery =
         crate::router_i2np::Ntcp2RouterDeliveryRegistry::with_lookup_owner(lookup_owner)
             .with_dial_admission(group_lifecycle.admit_new_sessions_flag());
+    if config.transport.ntcp2.enabled
+        && !service_lifecycle.attach_ntcp2_routes(ntcp2_delivery.clone())
+    {
+        return Err(DaemonError::RuntimeSupervisorFailed(
+            "NTCP2 retirement accounting owner was already attached".to_owned(),
+        ));
+    }
     let (router_ingress_tx, router_ingress_rx) =
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
@@ -1182,7 +1196,7 @@ fn build_daemon_graph_inner(
                 bandwidth: bandwidth.clone(),
                 bootstrap: bootstrap.clone(),
                 ingress: ntcp2_ingress.clone(),
-                admit_new_sessions: group_lifecycle.admit_new_sessions_flag(),
+                lifecycle: group_lifecycle.clone(),
                 local_router_info: local_router_info_tx.clone(),
                 committed_owner: committed_owner_rx,
                 initiator_offer: initiator_offer_tx,
@@ -2211,6 +2225,7 @@ impl NetDbParticipation {
         projection_directory: &Path,
         children: &i2pr_runtime::ChildScope,
         period: Duration,
+        lifecycle: crate::service_lifecycle::ServiceLifecycleController,
     ) {
         let now_ms = wall_clock_ms();
         // Apply the persisted projection when it is present and
@@ -2272,7 +2287,6 @@ impl NetDbParticipation {
                         // The clock moves first, so the peers the table
                         // holds are indexed with today's date.
                         participation.routing_table.advance_time(now_ms);
-                        participation.discovery.advance_time(now_ms);
                         tracing::info!(
                             routing_table_len = participation.routing_table.len(),
                             "netdb participation tick"
@@ -2280,7 +2294,7 @@ impl NetDbParticipation {
                         // The owner advances the discovery spine
                         // on its existing cadence. The composed request
                         // waits in a bounded slot for the transport owner.
-                        participation.drive_discovery(bootstrap.as_ref(), now_ms);
+                        participation.drive_discovery(bootstrap.as_ref(), now_ms, &lifecycle);
                         let population =
                             crate::netdb_participation::ValidatedStorePopulationSource::new(
                                 bootstrap.as_ref(),
@@ -2317,7 +2331,17 @@ impl NetDbParticipation {
     /// The exploration needs an **inbound** exploratory tunnel to take the
     /// reply. When the router holds none, the request is refused and the
     /// refusal is counted by the spine.
-    fn drive_discovery(&self, bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>, now_ms: u64) {
+    fn drive_discovery(
+        &self,
+        bootstrap: Option<&Arc<Mutex<bootstrap::Bootstrap>>>,
+        now_ms: u64,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
+        self.discovery.advance_time(now_ms);
+        if !lifecycle.admission_open() {
+            let _ = self.discovery.take_dispatch();
+            return;
+        }
         let Some(bootstrap) = bootstrap else {
             return;
         };
@@ -2786,6 +2810,7 @@ fn register_netdb_participation_service(
     config: &Config,
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     participation: Arc<NetDbParticipation>,
+    lifecycle: crate::service_lifecycle::ServiceLifecycleController,
 ) -> Result<(), DaemonError> {
     let enabled = config.netdb.routing_table_enabled;
     // Retention is a property of holding a NetDB, so its switch is
@@ -2802,6 +2827,7 @@ fn register_netdb_participation_service(
                     let participation = Arc::clone(&participation);
                     let bootstrap = bootstrap.clone();
                     let projection_directory = projection_directory.clone();
+                    let lifecycle = lifecycle.clone();
                     let cancellation = ctx.cancellation().clone();
                     let readiness = ctx.readiness();
                     let children = ctx.children();
@@ -2822,6 +2848,7 @@ fn register_netdb_participation_service(
                                 &projection_directory,
                                 &children,
                                 period,
+                                lifecycle,
                             );
                         }
                         // The router's retention policy is a
@@ -3316,7 +3343,7 @@ struct Ntcp2ServiceRegistration<'a> {
     bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     ingress: Ntcp2IngressOwner,
-    admit_new_sessions: Arc<std::sync::atomic::AtomicBool>,
+    lifecycle: crate::service_lifecycle::ServiceLifecycleController,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     committed_owner: ntcp2_committed::CommittedOwnerSlot,
     initiator_offer: ntcp2_initiator::InitiatorOfferSender,
@@ -3338,7 +3365,7 @@ fn register_ntcp2_service(
         bandwidth,
         bootstrap,
         ingress,
-        admit_new_sessions,
+        lifecycle,
         local_router_info,
         committed_owner,
         initiator_offer,
@@ -3413,7 +3440,7 @@ fn register_ntcp2_service(
             let children = ctx.children();
             let readiness = ctx.readiness();
             let outbound_dial_rx = Arc::clone(&outbound_dial_rx);
-            let admit_new_sessions = Arc::clone(&admit_new_sessions);
+            let lifecycle = lifecycle.clone();
             Box::pin(async move {
                 // The blanket "controlled-loopback only"
                 // refusal is replaced by a profile-aware gate. Every
@@ -3688,7 +3715,9 @@ fn register_ntcp2_service(
                     let outbound_ingress = router_ingress.clone();
                     let outbound_ingress_budget = router_ingress_budget.clone();
                     let outbound_delivery = ntcp2_delivery.clone();
-                    let outbound_admission = Arc::clone(&admit_new_sessions);
+                    let outbound_admission = lifecycle.admit_new_sessions_flag();
+                    let outbound_lifecycle = lifecycle.clone();
+                    let ssu2_enabled = ssu2_config.enabled;
                     let outbound_send_timeout = ntcp2_send_timeout;
                     let outbound_public_dial = config.public_dial;
                     let outbound_controlled_qualification = config.qualification_profile
@@ -3712,7 +3741,12 @@ fn register_ntcp2_service(
                                 peer = async {
                                     outbound_dial_rx.lock().await.recv().await
                                 } => peer,
-                                _ = health_tick.tick() => None,
+                                _ = health_tick.tick() => {
+                                    if !ssu2_enabled {
+                                        outbound_lifecycle.log_transport_sessions();
+                                    }
+                                    None
+                                },
                             };
                             if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
                                 if let Some(peer) = requested_peer {
@@ -4894,7 +4928,8 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                 let started = tokio::time::Instant::now();
                 tracing::info!(
                     allowance_secs = crate::service_lifecycle::SERVICE_RETIREMENT_TARGET.as_secs(),
-                    transport_sessions = service_lifecycle.transport_sessions(),
+                    transport_sessions = ?service_lifecycle.transport_sessions(),
+                    transit_registrations = ?service_lifecycle.transit_registrations(),
                     "graceful shutdown: existing connections may close for up to 10 minutes; a second signal stops now"
                 );
                 let mut pace = tokio::time::interval(Duration::from_secs(1));
@@ -4916,7 +4951,8 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                         _ = pace.tick() => {
                             let elapsed = started.elapsed();
                             let sessions = service_lifecycle.transport_sessions();
-                            if sessions == 0 && !confirmed_empty && elapsed < Duration::from_secs(1)
+                            let transit = service_lifecycle.transit_registrations();
+                            if sessions == Some(0) && transit == Some(0) && !confirmed_empty && elapsed < Duration::from_secs(1)
                             {
                                 confirmed_empty = true;
                                 continue;
@@ -4924,15 +4960,17 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                             if crate::service_lifecycle::graceful_shutdown_complete(
                                 service_lifecycle.status(),
                                 sessions,
+                                transit,
                                 elapsed,
                             ) {
-                                if sessions == 0 {
+                                if sessions == Some(0) && transit == Some(0) {
                                     tracing::info!(
-                                        "graceful shutdown: no transport sessions remain"
+                                        "graceful shutdown: no transport sessions or participating tunnels remain"
                                     );
                                 } else {
                                     tracing::info!(
-                                        transport_sessions = sessions,
+                                        transport_sessions = ?sessions,
+                                        transit_registrations = ?transit,
                                         elapsed_secs = elapsed.as_secs(),
                                         "graceful shutdown allowance elapsed"
                                     );
@@ -6553,6 +6591,7 @@ send_initiator_lookup_probe = true
     /// whenever the routing table was on.
     #[test]
     fn the_operator_switch_starts_and_stops_the_exploratory_request() {
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
         let directory = tempfile::tempdir().expect("temp directory");
         let path = directory.path().join("not-created");
         let base = format!(
@@ -6584,7 +6623,7 @@ send_initiator_lookup_probe = true
             &participation.population_refusals,
         );
         participation.populate_routing_table(&population, &[]);
-        participation.drive_discovery(Some(&bootstrap), 1_000);
+        participation.drive_discovery(Some(&bootstrap), 1_000, &lifecycle);
         assert!(
             participation.discovery.take_dispatch().is_none(),
             "the operator switched the exploration off, so no request is composed"
@@ -6605,7 +6644,7 @@ send_initiator_lookup_probe = true
             &participation.population_refusals,
         );
         participation.populate_routing_table(&population, &[]);
-        participation.drive_discovery(Some(&bootstrap), 1_000);
+        participation.drive_discovery(Some(&bootstrap), 1_000, &lifecycle);
         let dispatch = participation
             .discovery
             .take_dispatch()
@@ -6622,6 +6661,16 @@ send_initiator_lookup_probe = true
             1,
             "one exploratory request must have been composed"
         );
+        assert!(participation.discovery.exploration_in_flight());
+
+        lifecycle.request_graceful();
+        // Advance past the bounded outstanding lookup's deadline. The
+        // real maintenance operation expires it but cannot compose another.
+        participation.drive_discovery(Some(&bootstrap), 601_000, &lifecycle);
+        assert!(!participation.discovery.exploration_in_flight());
+        assert_eq!(participation.discovery.counters().explorations_expired, 1);
+        assert_eq!(participation.discovery.counters().explorations_started, 1);
+        assert!(participation.discovery.take_dispatch().is_none());
     }
 
     /// With the routing table off — the shipped default — the
@@ -6970,7 +7019,8 @@ send_initiator_lookup_probe = true
         );
         drop(store);
 
-        participation.drive_discovery(Some(&bootstrap), 1_000);
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        participation.drive_discovery(Some(&bootstrap), 1_000, &lifecycle);
         let dispatch = participation
             .discovery
             .take_dispatch()
@@ -7002,7 +7052,7 @@ send_initiator_lookup_probe = true
 
         // A second tick while the requested lookup is in flight starts
         // no second resolution and leaves the exploration untouched.
-        participation.drive_discovery(Some(&bootstrap), 1_001);
+        participation.drive_discovery(Some(&bootstrap), 1_001, &lifecycle);
         assert!(participation.discovery.take_dispatch().is_none());
         assert!(participation.discovery.exploration_in_flight());
     }

@@ -392,6 +392,22 @@ pub(crate) fn dispatch_transit_inbound(
     }
 }
 
+/// Observes the sole transit owner at an existing mutation boundary. While
+/// dispatch is in progress, an old zero is not evidence that the owner is empty.
+pub(crate) fn observe_transit_retirement<T>(
+    owner: &mut Option<TransitLiveOwner<ChaCha8Rng>>,
+    lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    operation: impl FnOnce(&mut Option<TransitLiveOwner<ChaCha8Rng>>) -> T,
+) -> T {
+    if owner.is_some() {
+        lifecycle.note_transit_registrations(None);
+    }
+    let result = operation(owner);
+    lifecycle
+        .note_transit_registrations(Some(owner.as_mut().map_or(0, |owner| owner.active_count())));
+    result
+}
+
 /// Reconciles the owner's peer index against the live session set and
 /// sweeps expired registrations.
 ///
@@ -903,8 +919,11 @@ data_dir = \"./state\"
 
     /// An established tunnel keeps forwarding after the graceful admission
     /// stop; the existing outer-token cancellation still stops it.
-    #[test]
-    fn the_graceful_signal_keeps_established_tunnel_data_and_cancel_still_stops_it() {
+    fn established_transit_fixture() -> (
+        TransitLiveOwner<ChaCha8Rng>,
+        crate::service_lifecycle::ServiceLifecycleController,
+        CancellationToken,
+    ) {
         let config = opted_in_config();
         let governor = governor();
         let bundle = identity();
@@ -943,6 +962,63 @@ data_dir = \"./state\"
         );
         owner.install_admission_flag(lifecycle.admit_new_sessions_flag());
         owner.enable(service, binding);
+
+        (owner, lifecycle, cancellation)
+    }
+
+    #[test]
+    fn participating_registration_blocks_early_retirement_until_injected_expiry() {
+        use crate::service_lifecycle::{LifecycleStatus, graceful_shutdown_complete};
+        let (owner, lifecycle, cancellation) = established_transit_fixture();
+        let mut owner = Some(owner);
+        lifecycle.note_transit_registrations(None);
+        assert_eq!(lifecycle.transit_registrations(), None);
+        observe_transit_retirement(&mut owner, &lifecycle, |_| ());
+        assert_eq!(lifecycle.transit_registrations(), Some(1));
+
+        // The real registration was admitted 100 logical seconds before
+        // the graceful request; it must age naturally rather than vanish
+        // just because there are no presently authenticated links.
+        lifecycle.request_graceful();
+        assert!(!cancellation.is_cancelled());
+        assert!(!graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            lifecycle.transit_registrations(),
+            std::time::Duration::ZERO,
+        ));
+        // The short-build wire timestamp is encoded in whole minutes.
+        let expires = (NOW_SECONDS / 60) * 60 + u64::from(REQUEST_EXPIRATION_SECONDS);
+        let before_expiry = expires - 1;
+        let elapsed_to_expiry = expires - (NOW_SECONDS + 100);
+        observe_transit_retirement(&mut owner, &lifecycle, |owner| {
+            assert_eq!(lifecycle.transit_registrations(), None);
+            assert_eq!(owner.as_mut().unwrap().expire(before_expiry), 0);
+        });
+        assert_eq!(lifecycle.transit_registrations(), Some(1));
+        assert!(!graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            lifecycle.transit_registrations(),
+            std::time::Duration::from_secs(elapsed_to_expiry - 1),
+        ));
+        observe_transit_retirement(&mut owner, &lifecycle, |owner| {
+            assert_eq!(lifecycle.transit_registrations(), None);
+            assert_eq!(owner.as_mut().unwrap().expire(expires), 1);
+        });
+        assert_eq!(lifecycle.transit_registrations(), Some(0));
+        assert!(graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            lifecycle.transit_registrations(),
+            std::time::Duration::from_secs(elapsed_to_expiry),
+        ));
+        assert!(!cancellation.is_cancelled());
+    }
+
+    #[test]
+    fn the_graceful_signal_keeps_established_tunnel_data_and_cancel_still_stops_it() {
+        let (mut owner, lifecycle, cancellation) = established_transit_fixture();
 
         lifecycle.request_graceful();
         assert!(!cancellation.is_cancelled());

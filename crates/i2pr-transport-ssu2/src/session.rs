@@ -2848,8 +2848,9 @@ impl Ssu2Session {
                 candidates.push(sent.saturating_add(
                     interval.saturating_mul(constants::DATA_KEEPALIVE_TIMEOUT_INTERVALS),
                 ));
-            }
-            if let Some(activity) = self.last_activity_ms().or(self.keepalive_armed_ms) {
+            } else if self.bytes_in_flight < self.cwnd_bytes
+                && let Some(activity) = self.last_activity_ms().or(self.keepalive_armed_ms)
+            {
                 candidates.push(activity.saturating_add(interval));
             }
         }
@@ -3354,6 +3355,7 @@ mod tests {
         // anchored on its first poll and the keepalive is due one
         // interval later.
         assert!(alice.poll(1_000, 1_700_000_000).is_empty());
+        assert_eq!(alice.next_deadline_ms(1_000), Some(1_000 + KEEPALIVE_MS));
         assert!(
             alice
                 .poll(1_000 + KEEPALIVE_MS - 1, 1_700_000_000)
@@ -3456,6 +3458,14 @@ mod tests {
         // refreshed the send timestamp, so the idle timeout can never
         // notice a peer that stopped answering.
         let deadline = 1_000 + KEEPALIVE_MS + KEEPALIVE_MS * 3;
+        let blocked_fire = 1_000 + KEEPALIVE_MS * 2;
+        assert!(alice.poll(blocked_fire, 1_700_000_000).is_empty());
+        assert!(alice.poll_transmit(blocked_fire).is_none());
+        assert_eq!(
+            alice.next_deadline_ms(blocked_fire),
+            Some(deadline),
+            "a single outstanding keepalive cannot arm an overdue second fire"
+        );
         assert!(
             alice.poll(deadline - 1, 1_700_000_000).is_empty(),
             "the deadline is not early"
@@ -3551,8 +3561,13 @@ mod tests {
             "a full congestion window holds the keepalive back"
         );
         assert_eq!(alice.counters.keepalives_sent, 0);
+        assert_eq!(alice.next_deadline_ms(1_000 + KEEPALIVE_MS), None);
         // The room returns and the keepalive leaves.
         alice.bytes_in_flight = 0;
+        assert_eq!(
+            alice.next_deadline_ms(1_000 + KEEPALIVE_MS),
+            Some(1_000 + KEEPALIVE_MS)
+        );
         let actions = alice.poll(1_000 + KEEPALIVE_MS + 1, 1_700_000_000);
         assert!(
             actions

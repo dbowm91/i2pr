@@ -1005,6 +1005,116 @@ mod normal_daemon_owner_tests {
                 .deferred_destination_ids
                 .contains(&destination_id)
         );
+
+        let manager = Arc::clone(&product.manager);
+        let cancellation = CancellationToken::new();
+        let waiter_manager = Arc::clone(&manager);
+        let queued = tokio::spawn(async move {
+            waiter_manager
+                .ensure_destination_active("delay-open-client", &cancellation, 5_000)
+                .await
+        });
+        tokio::task::yield_now().await;
+        assert_eq!(product.inner.deferred_activation_requests.len(), 1);
+        let sam_identity = Arc::new(
+            i2pr_client::DestinationIdentity::generate(&mut rng).expect("controlled SAM identity"),
+        );
+        let sam_id = manager
+            .register_router_network_sam_destination(sam_identity)
+            .expect("provisional SAM registration");
+        assert!(manager.request_router_network_sam_retirement(sam_id));
+        assert_eq!(product.inner.deferred_activation_requests.len(), 2);
+
+        let now_ms = crate::exploratory_build::install_drain_ageing_fixture(
+            &mut product.inner.coordinator,
+            destination_id,
+        );
+        assert_eq!(
+            product.inner.coordinator.exploratory_liveness_pairs().len(),
+            1
+        );
+        assert_eq!(product.inner.coordinator.pending_len(), 1);
+        let failures_before = product
+            .inner
+            .destination_build_progress
+            .get(&destination_id)
+            .map_or(0, |progress| progress.failed_outbound);
+        product.inner.lifecycle.note_transit_registrations(Some(1));
+
+        product.inner.lifecycle.request_graceful();
+        product.advance_destination_pools_at(now_ms).await.unwrap();
+        assert!(matches!(
+            queued.await.expect("queued activation receipt"),
+            Err(crate::service_tunnels::ServiceTunnelError::InvalidConfig(reason))
+                if reason == RouterNetworkSamProvisioningFailure::ActivationCancelled.label()
+        ));
+        assert!(product.inner.destination_ids.is_empty());
+        assert!(manager.router_network_sam_runtime(sam_id).is_some());
+        assert_eq!(
+            product.inner.lifecycle.status(),
+            crate::service_lifecycle::LifecycleStatus::Drained
+        );
+        assert_eq!(
+            product.inner.coordinator.exploratory_liveness_pairs().len(),
+            1
+        );
+        assert_eq!(product.inner.coordinator.pending_len(), 1);
+        assert!(!crate::service_lifecycle::graceful_shutdown_complete(
+            product.inner.lifecycle.status(),
+            Some(0),
+            product.inner.lifecycle.transit_registrations(),
+            std::time::Duration::from_secs(1),
+        ));
+        // The installed own pair is not an independent graceful hold.
+        assert!(crate::service_lifecycle::graceful_shutdown_complete(
+            product.inner.lifecycle.status(),
+            Some(0),
+            Some(0),
+            std::time::Duration::from_secs(1),
+        ));
+        // With a separate transit registration keeping the router alive,
+        // this tick still settles ownership at its natural deadline.
+        product
+            .advance_destination_pools_at(now_ms + 1_000)
+            .await
+            .unwrap();
+        assert!(manager.router_network_sam_runtime(sam_id).is_none());
+        assert!(product.inner.deferred_activation_requests.is_empty());
+        assert_eq!(product.inner.coordinator.pending_len(), 0);
+        assert_eq!(
+            product.inner.destination_build_progress[&destination_id].failed_outbound,
+            failures_before + 1
+        );
+        assert_eq!(
+            product.inner.coordinator.exploratory_liveness_pairs().len(),
+            1
+        );
+        product
+            .advance_destination_pools_at(now_ms + 600_000)
+            .await
+            .unwrap();
+        assert!(
+            product
+                .inner
+                .coordinator
+                .exploratory_liveness_pairs()
+                .is_empty()
+        );
+        assert_eq!(product.inner.coordinator.registry().inbound_len(), 0);
+        assert_eq!(product.inner.coordinator.registry().outbound_len(), 0);
+        assert_eq!(product.inner.coordinator.pending_len(), 0);
+        assert_eq!(
+            product.inner.destination_build_progress[&destination_id].failed_outbound,
+            failures_before + 1
+        );
+        product
+            .advance_destination_pools_at(now_ms + 600_001)
+            .await
+            .unwrap();
+        assert_eq!(
+            product.inner.destination_build_progress[&destination_id].failed_outbound,
+            failures_before + 1
+        );
         product
             .shutdown()
             .await
@@ -3646,6 +3756,14 @@ impl ServiceProduct {
         if request.completion.is_closed() {
             return;
         }
+        if !self.inner.lifecycle.admission_open() {
+            // The provisional registration still belongs to the SAM caller,
+            // which rolls it back on this typed refusal.
+            let _ = request.completion.send(Err(
+                RouterNetworkSamProvisioningFailure::ActivationCancelled,
+            ));
+            return;
+        }
         if !self
             .inner
             .deferred_destination_ids
@@ -4355,6 +4473,9 @@ impl ServiceProduct {
         self.inner
             .coordinator
             .remove_exploratory_pair(outbound_slot, inbound_slot);
+        if !self.inner.lifecycle.admission_open() {
+            return;
+        }
         let Some(peer_hash) = peer else {
             return;
         };
@@ -4383,6 +4504,9 @@ impl ServiceProduct {
         // Both directions of the pair share one peer, so the same
         // public peer material serves the replacement tunnels.
         for direction in [BuildDirection::Outbound, BuildDirection::Inbound] {
+            if !self.inner.lifecycle.admission_open() {
+                return;
+            }
             if let Err(error) = self.inner.coordinator.rebuild_exploratory(
                 direction,
                 peer,
@@ -4461,6 +4585,9 @@ impl ServiceProduct {
     /// When the operator has not enabled the `[exploratory]` posture the
     /// product owns no driver at all and this step is inert.
     fn drive_exploratory_builds(&mut self, now_ms: u64) {
+        if !self.inner.lifecycle.admission_open() {
+            return;
+        }
         // The default posture owns no driver at all, so the tick's
         // exploratory step costs nothing when the operator has not opted in.
         let Some(driver) = self.inner.exploratory_driver.as_ref() else {
@@ -4600,6 +4727,10 @@ impl ServiceProduct {
             .map(|peer| i2pr_netdb::RouterHash::from_hash(peer.hash()))
             .collect();
         spine.set_direct_live_sessions(&live_sessions);
+        if !self.inner.lifecycle.admission_open() {
+            let _ = spine.take_dispatch();
+            return;
+        }
         let Some(dispatch) = spine.take_dispatch() else {
             return;
         };
@@ -5024,16 +5155,17 @@ impl ServiceProduct {
                 .set_status(retirement.status(monotonic_ms));
             if matches!(
                 retirement,
-                crate::service_lifecycle::RetirementState::Drained
-                    | crate::service_lifecycle::RetirementState::HardCapReached
+                crate::service_lifecycle::RetirementState::HardCapReached
                     | crate::service_lifecycle::RetirementState::HardStopped
             ) {
                 return Ok(());
             }
         }
         let retiring = self.inner.retirement.is_some();
+        let drained =
+            self.inner.retirement == Some(crate::service_lifecycle::RetirementState::Drained);
         let current_generation = self.manager.committed_generation_id();
-        if current_generation != self.inner.service_generation_id {
+        if !drained && current_generation != self.inner.service_generation_id {
             let previously_known_servers: std::collections::HashSet<_> =
                 self.inner.server_destination_ids.iter().copied().collect();
             let destination_ids = self.inner.destination_ids.clone();
@@ -5132,7 +5264,9 @@ impl ServiceProduct {
             self.inner.service_generation_id = current_generation;
         }
         self.process_deferred_activation_request().await;
-        self.retire_orphaned_sam_destinations();
+        if !drained {
+            self.retire_orphaned_sam_destinations();
+        }
         self.inner.coordinator.advance_time(now_ms);
         for outcome in self.inner.coordinator.expire_pending() {
             // The exploratory driver owns the exploratory
@@ -5148,6 +5282,11 @@ impl ServiceProduct {
                         runtime.note_build_failure()
                     });
             }
+        }
+        // Router participation can outlive drained service groups. Age
+        // still-owned roles and terminal attempts, but do not restart work.
+        if drained {
+            return Ok(());
         }
         // The liveness scheduler is driven on the same tick
         // that advances the coordinator's clock and expires its
@@ -5262,9 +5401,11 @@ impl ServiceProduct {
                     // tunnels are still replaced while its lease refresh
                     // is failing. The publication of the refreshed lease
                     // set follows the next successful refresh.
-                    if let Err(replenish_error) = self
-                        .replenish_group_destination(destination_id, now_seconds)
-                        .await
+                    if !retiring
+                        && self.inner.lifecycle.admission_open()
+                        && let Err(replenish_error) = self
+                            .replenish_group_destination(destination_id, now_seconds)
+                            .await
                     {
                         tracing::warn!(
                             reason = %replenish_error,

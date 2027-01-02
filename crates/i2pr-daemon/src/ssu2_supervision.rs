@@ -114,14 +114,20 @@ impl RouterExploratory {
         ready
     }
 
-    pub(crate) fn advance(&mut self, delivery: &crate::router_i2np::RouterDeliveryService) {
+    pub(crate) fn advance(
+        &mut self,
+        delivery: &crate::router_i2np::RouterDeliveryService,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
         let now_ms = wall_ms();
         self.coordinator.advance_time(now_ms);
         let expired = self.coordinator.expire_pending();
         if !expired.is_empty() {
             self.driver.observe_outcomes(&expired);
         }
-        if let Ok(mut rng) = ChaCha8Rng::try_from_os_rng() {
+        if lifecycle.admission_open()
+            && let Ok(mut rng) = ChaCha8Rng::try_from_os_rng()
+        {
             let bridge = i2pr_tunnel::bridge::ShortBuildI2npBridge::new();
             let _action = self.driver.drive(
                 now_ms,
@@ -146,15 +152,23 @@ impl RouterExploratory {
                 .collect();
             spine.set_direct_live_sessions(&live_sessions);
         }
-        self.drive_discovery_if_due(now_ms);
-        self.deliver_discovery(delivery, now_ms);
+        self.drive_discovery_if_due(now_ms, lifecycle);
+        if lifecycle.admission_open() {
+            self.deliver_discovery(delivery, now_ms);
+        } else if let Some(spine) = self.discovery.as_ref() {
+            let _ = spine.take_dispatch();
+        }
     }
 
     /// Expires an unanswered lookup and starts the next step.
     ///
     /// One step a second. The maintenance tick also starts a step; the
     /// spine's drive gate keeps the two from composing two requests.
-    fn drive_discovery_if_due(&mut self, now_ms: u64) {
+    fn drive_discovery_if_due(
+        &mut self,
+        now_ms: u64,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
+    ) {
         if now_ms < self.next_discovery_ms {
             return;
         }
@@ -166,7 +180,9 @@ impl RouterExploratory {
             return;
         };
         spine.advance_time(now_ms);
-        crate::drive_live_discovery(spine, bootstrap, true, spine.routing_table_len(), now_ms);
+        if lifecycle.admission_open() {
+            crate::drive_live_discovery(spine, bootstrap, true, spine.routing_table_len(), now_ms);
+        }
     }
 
     pub(crate) fn process_inbound(
@@ -746,13 +762,14 @@ impl NormalSsu2Owner {
 
     pub(crate) async fn advance_groups(
         &mut self,
+        lifecycle: &crate::service_lifecycle::ServiceLifecycleController,
     ) -> Result<(), crate::service_product::ServiceProductError> {
         match self {
             Self::Groups(product) => product.advance_destination_pools().await?,
             Self::Router(owner) => {
                 let delivery = owner.handle.delivery().clone();
                 if let Some(exploratory) = owner.exploratory.as_mut() {
-                    exploratory.advance(&delivery);
+                    exploratory.advance(&delivery, lifecycle);
                 }
                 let indexer_ready = owner
                     .exploratory
@@ -761,7 +778,10 @@ impl NormalSsu2Owner {
                 if let Some(trial) = owner.trial.as_ref() {
                     let launch = {
                         let mut runner = trial.lock().await;
-                        runner.advance_tick(&owner.handle).await;
+                        runner.advance_tick(&owner.handle, lifecycle).await;
+                        if !lifecycle.admission_open() {
+                            return Ok(());
+                        }
                         if runner.indexer_configured() {
                             if indexer_ready {
                                 Err(runner.prepare_indexer())
@@ -772,6 +792,9 @@ impl NormalSsu2Owner {
                             Ok(runner.prepare_probe())
                         }
                     };
+                    if !lifecycle.admission_open() {
+                        return Ok(());
+                    }
                     match launch {
                         Err(Some(launch)) => {
                             let delivery = owner.handle.delivery().clone();
