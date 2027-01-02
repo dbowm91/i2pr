@@ -4077,6 +4077,14 @@ impl ServiceProduct {
             }
         }
         for (outbound, inbound) in installed {
+            let stale = self
+                .inner
+                .liveness
+                .inbound_slot_for(outbound)
+                .is_some_and(|current| current != inbound);
+            if stale {
+                self.inner.liveness.unregister_pair(outbound);
+            }
             if let Err(error) = self.inner.liveness.register_pair(outbound, inbound) {
                 tracing::debug!(
                     transition = "liveness_pair_not_tracked",
@@ -6537,18 +6545,19 @@ impl ServiceProduct {
                 // A liveness probe's answer arrives on the
                 // exploratory inbound tunnel the probe named, so the
                 // *tunneled* delivery-status path is where the live
-                // correlation happens. The answer is attributed by the
-                // identifier the probe carried, so only that probe
-                // refreshes the pair; an answer that matches no
-                // pending probe is not evidence and refreshes nothing.
+                // correlation happens. Both the pending probe identifier
+                // and its installed inbound role must match the recovered cell.
                 //
                 // The liveness identifier space is disjoint from the
                 // publication reply-token space, so the two
                 // correlations below cannot claim the same answer.
-                let liveness_test = self
-                    .inner
-                    .liveness
-                    .record_authenticated_response(status.message_id);
+                let liveness_test = TunnelId::new(receive_tunnel_id).ok().and_then(|receive| {
+                    self.inner.liveness.record_tunneled_response(
+                        &self.inner.coordinator,
+                        receive,
+                        status.message_id,
+                    )
+                });
                 if liveness_test.is_some() {
                     tracing::debug!(
                         transition = "liveness_response_correlated",

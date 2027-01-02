@@ -134,14 +134,14 @@ const SAME_PEER_PRECONDITION: &str = "gateway != outbound_first_hop";
 /// has never answered — removes this token and trips rule 11.
 const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 
-/// The pinned SHA-256 digests of the guard and lane.
-///
-/// The rule is that the exploratory role's behaviour must not change. The
-/// digests make that claim checkable rather than asserted.
-const PLAN_504_GUARD_SHA256: &str =
-    "3007ecf545650e7a393b622a6c138d18c09f0819ae3b573832f5d9e24a5533d1";
-const PLAN_504_LANE_SHA256: &str =
-    "e54ee78f1e0d809856bbc8f1e14ee347caa9bdeb3fe40ff3e8fcfcc5b8d5a14f";
+/// The historical Plan 504 guard (3007ecf545650e7a393b622a6c138d18c09f0819ae3b573832f5d9e24a5533d1)
+/// and lane (e54ee78f1e0d809856bbc8f1e14ee347caa9bdeb3fe40ff3e8fcfcc5b8d5a14f)
+/// allowed direct DeliveryStatus to prove a tunnel. Their explicit successors
+/// require the expected inbound role and reject direct or stale correlations.
+const LIVENESS_ROLE_BOUND_GUARD_SHA256: &str =
+    "3bd66b7b35deb4192918ea9978e4ba8b90c0470f8faea9d166eb9fed638f1221";
+const LIVENESS_ROLE_BOUND_LANE_SHA256: &str =
+    "b294b9cab6df8648151a81787afdf130779fde73c192d9c78ea56dc5f49774e1";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -529,22 +529,22 @@ fn the_failure_decision_carries_no_peer_identity() {
     );
 }
 
-/// Rule 14: the guard and lane are byte-identical.
+/// Rule 14: the role-bound successor guard and lane are byte-identical.
 #[test]
-fn the_predecessors_guard_and_lane_are_byte_identical() {
+fn the_role_bound_successor_guard_and_lane_are_byte_identical() {
     assert_eq!(
         sha256_hex(&bytes_of(
             "crates/i2pr-daemon/tests/tunnel_liveness_boundary.rs"
         )),
-        PLAN_504_GUARD_SHA256,
-        "Plan 504's guard must stay byte-identical"
+        LIVENESS_ROLE_BOUND_GUARD_SHA256,
+        "the role-bound successor guard must stay byte-identical"
     );
     assert_eq!(
         sha256_hex(&bytes_of(
             "crates/i2pr-daemon/tests/tunnel_liveness_live.rs"
         )),
-        PLAN_504_LANE_SHA256,
-        "Plan 504's lane must stay byte-identical"
+        LIVENESS_ROLE_BOUND_LANE_SHA256,
+        "the role-bound successor lane must stay byte-identical"
     );
 }
 

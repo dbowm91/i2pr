@@ -543,27 +543,21 @@ impl TunnelLivenessScheduler {
         })
     }
 
-    /// Records one inbound response whose body names the message it
-    /// acknowledges.
-    ///
-    /// The acknowledged identifier is the only
-    /// authenticated way to attribute a response to the probe that
-    /// caused it. The function returns the test whose probe carried
-    /// that identifier and nothing else.
-    ///
-    /// A response whose identifier matches no pending probe is **not**
-    /// evidence: it refreshes no pair and marks no pair proven. It
-    /// is counted in [`LivenessCounters::unauthenticated_responses`]
-    /// so the unauthenticated correlation is visible instead of
-    /// silent.
-    pub fn record_authenticated_response(
+    /// Credits only an acknowledged identifier delivered through the pending
+    /// test's own inbound role. Direct, missing-role and wrong-slot responses
+    /// cannot consume the test or refresh its health.
+    pub(crate) fn record_authenticated_response(
         &mut self,
         acknowledged_message_id: u32,
+        inbound_slot: Option<TunnelSlot>,
     ) -> Option<LivenessTestId> {
         let matched = self
             .pending
             .iter()
-            .find(|(_, test)| test.probe_message_id == acknowledged_message_id)
+            .find(|(_, test)| {
+                test.probe_message_id == acknowledged_message_id
+                    && Some(test.inbound_slot) == inbound_slot
+            })
             .map(|(id, _)| *id);
         let Some(test_id) = matched else {
             self.counters.unauthenticated_responses =
@@ -580,6 +574,18 @@ impl TunnelLivenessScheduler {
             state.proven = true;
         }
         Some(test_id)
+    }
+
+    /// Correlates a DeliveryStatus recovered by the authenticated inbound
+    /// tunnel-data dispatcher, using the registry's current receive-id binding.
+    pub fn record_tunneled_response(
+        &mut self,
+        coordinator: &ExploratoryBuildCoordinator,
+        receive_tunnel: TunnelId,
+        acknowledged_message_id: u32,
+    ) -> Option<LivenessTestId> {
+        let inbound_slot = coordinator.registry_inbound_slot(receive_tunnel);
+        self.record_authenticated_response(acknowledged_message_id, inbound_slot)
     }
 
     /// Records one inbound router-I2NP outcome that carries the
@@ -745,18 +751,9 @@ pub struct InboundLivenessOutcome {
     pub coordinator: Vec<BuildCoordinatorOutcome>,
 }
 
-/// Routes one inbound authenticated router-I2NP message through
-/// the build coordinator's dispatcher and the liveness scheduler
-/// when the inbound message carries a DeliveryStatus echo. The
-/// helper never weakens any decoder; it only correlates inbound
-/// observations with pending tests.
-///
-/// The correlation is *authenticated*. The inbound
-/// `DeliveryStatus` body names the message it acknowledges, and only
-/// a response whose acknowledged identifier matches a pending probe
-/// refreshes a pair. A response carrying no pending identifier is
-/// not evidence and is counted as
-/// [`LivenessCounters::unauthenticated_responses`].
+/// Routes an authenticated direct transport I2NP message through the
+/// coordinator. A directly received DeliveryStatus never proves a tunnel
+/// pair; the recovered tunnel-data path uses record_tunneled_response instead.
 pub fn route_inbound_with_liveness(
     coordinator: &mut ExploratoryBuildCoordinator,
     scheduler: &mut TunnelLivenessScheduler,
@@ -777,9 +774,8 @@ pub fn route_inbound_with_liveness(
 ///
 /// The live pump decodes the inbound message once and
 /// classifies it once; this variant correlates that *same* outcome
-/// with the liveness scheduler without running a second decoder. It
-/// is the same seam as [`route_inbound_with_liveness`], never a
-/// parallel inbound path.
+/// with the liveness scheduler without running a second decoder. A direct
+/// DeliveryStatus cannot refresh a tunnel pair.
 pub fn route_inbound_with_liveness_classified(
     coordinator: &mut ExploratoryBuildCoordinator,
     scheduler: &mut TunnelLivenessScheduler,
@@ -795,15 +791,13 @@ pub fn route_inbound_with_liveness_classified(
     }
 }
 
-/// Correlates one dispatcher outcome with the scheduler's pending
-/// tests using the acknowledged-message identifier the outcome
-/// carries.
+/// Counts a direct DeliveryStatus as unproven without consuming a test.
 fn record_authenticated_outcome(
     scheduler: &mut TunnelLivenessScheduler,
     outcome: &RouterI2npOutcome,
 ) -> Option<LivenessTestId> {
     let acknowledged = outcome.acknowledged_message_id()?;
-    scheduler.record_authenticated_response(acknowledged)
+    scheduler.record_authenticated_response(acknowledged, None)
 }
 
 /// Test-only helper: returns the canonical first-test delay
@@ -927,6 +921,35 @@ mod tests {
         assert_eq!(scheduler.pending_tests(), 0);
         assert_eq!(scheduler.counters().missed_responses, 0);
         assert!(scheduler.record_response(test_id).is_none());
+
+        // The same outbound can be paired with a new inbound, as the product
+        // does after removing a stale binding. The retired response cannot
+        // consume or refresh the new probe.
+        scheduler
+            .register_pair(TunnelSlot::from_raw(1), TunnelSlot::from_raw(3))
+            .unwrap();
+        scheduler.advance_time(1_000 + 2 * FIRST_LIVENESS_DELAY_MS + 2);
+        let LivenessAction::SendTest {
+            probe_message_id,
+            test_id: replacement,
+            ..
+        } = scheduler.drive()
+        else {
+            panic!("replacement probe due");
+        };
+        assert_eq!(
+            scheduler
+                .record_authenticated_response(probe_message_id, Some(TunnelSlot::from_raw(2))),
+            None
+        );
+        assert_eq!(scheduler.pending_tests(), 1);
+        assert_eq!(scheduler.counters().unproven_pairs, 1);
+        assert_eq!(
+            scheduler
+                .record_authenticated_response(probe_message_id, Some(TunnelSlot::from_raw(3))),
+            Some(replacement)
+        );
+        assert_eq!(scheduler.pending_tests(), 0);
     }
 
     #[test]
@@ -977,14 +1000,18 @@ mod tests {
         // A response that carries no pending identifier is not
         // evidence and refreshes nothing.
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id ^ 0xFFFF),
+            scheduler.record_authenticated_response(
+                probe_message_id ^ 0xFFFF,
+                Some(TunnelSlot::from_raw(2))
+            ),
             None
         );
         assert_eq!(scheduler.counters().successful_responses, 0);
         assert_eq!(scheduler.counters().unauthenticated_responses, 1);
         // The matching identifier is credited to its own test.
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id),
+            scheduler
+                .record_authenticated_response(probe_message_id, Some(TunnelSlot::from_raw(2))),
             Some(test_id)
         );
         assert_eq!(scheduler.counters().successful_responses, 1);
@@ -1060,7 +1087,8 @@ mod tests {
             other => panic!("expected SendTest, got {other:?}"),
         };
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id),
+            scheduler
+                .record_authenticated_response(probe_message_id, Some(TunnelSlot::from_raw(2))),
             Some(test_id)
         );
         // Two consecutive misses on the proven pair tear it down.

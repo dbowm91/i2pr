@@ -5060,11 +5060,47 @@ mod plan_504_tests {
             "the dispatcher exposes the acknowledged identifier"
         );
 
-        // The scheduler correlates the answer **by that identifier**.
+        // A direct authenticated DeliveryStatus with the exact id is not tunnel evidence.
+        let direct = crate::tunnel_liveness::route_inbound_with_liveness(
+            &mut coordinator,
+            &mut scheduler,
+            &Ssu2InboundI2np {
+                link_id: i2pr_transport::LinkId::new(1).expect("link id"),
+                peer: i2pr_transport::PeerId::from_hash(peer(0x21).hash()),
+                bytes: bytes.clone(),
+            },
+            NOW_MS,
+        )
+        .expect("direct dispatch");
+        assert!(direct.refreshed.is_none());
+        let wrong_receive = TunnelId::new(0x902).expect("id");
+        let wrong_slot = i2pr_tunnel::pool::TunnelSlot::from_raw(1000);
+        coordinator
+            .registry_mut()
+            .activate_inbound(
+                wrong_slot,
+                inbound_tunnel(wrong_receive),
+                REASSEMBLER_CAPACITY,
+                REASSEMBLER_AGGREGATE_BYTES,
+                REASSEMBLER_EXPIRY_MS,
+                NOW_MS,
+                NOW_MS + 600_000,
+            )
+            .expect("different valid inbound role");
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id),
+            scheduler.record_tunneled_response(&coordinator, wrong_receive, probe_message_id),
+            None
+        );
+        assert_eq!(scheduler.pending_tests(), 1);
+        assert_eq!(scheduler.counters().successful_responses, 0);
+        assert_eq!(scheduler.counters().unproven_pairs, 1);
+
+        // Only the actual decrypted and reassembled cell's receive id and exact probe id agree.
+        let receive = TunnelId::new(arriving.tunnel_id).expect("actual receive id");
+        assert_eq!(
+            scheduler.record_tunneled_response(&coordinator, receive, probe_message_id),
             Some(test_id),
-            "the answer is attributed to the probe that caused it"
+            "the answer is attributed to its exact inbound role and test"
         );
         assert_eq!(
             scheduler.counters().successful_responses,
@@ -5080,14 +5116,14 @@ mod plan_504_tests {
         // An answer that carries no pending identifier is not
         // evidence and refreshes nothing.
         assert_eq!(
-            scheduler.record_authenticated_response(probe_message_id ^ 0xFFFF),
+            scheduler.record_tunneled_response(&coordinator, receive, probe_message_id ^ 0xFFFF),
             None,
             "an unrelated identifier matches no pending test"
         );
         assert_eq!(
             scheduler.counters().unauthenticated_responses,
-            1,
-            "the unauthenticated answer is counted, not credited"
+            3,
+            "direct, wrong-role and unmatched answers are counted, not credited"
         );
     }
 
