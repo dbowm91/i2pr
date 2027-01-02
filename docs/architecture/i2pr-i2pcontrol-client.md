@@ -23,15 +23,15 @@ this library. No sockets, clocks, tasks, filesystem or runtime are owned.
   buffer cannot be claimed wiped. Raw result values are not frontend view
   models. Secret reflection is rejected.
 - `overview.rs`: `Client::read_overview` drives the six fixed scalar selectors
-  through the existing state machine using a caller-supplied
-  `OverviewTransport`. It returns only a bounded text/integer or explicit
+  through the existing state machine as a synchronous, caller-driven
+  `OverviewStep` transaction. It returns only a bounded text/integer or explicit
   unknown, unavailable, unsupported or failed result. Returned text is
   peer-controlled and must still be handled as untrusted by presentation code.
   Dropping the pending
   read clears pending state and token. The transport owner must apply one
-  absolute timeout to the whole future; the library owns no I/O, deadline or
-  runtime. An implementation of this trait alone does not qualify the
-  transport, and the embedded browser console remains unchanged.
+  absolute timeout across the entire read; the library owns no I/O, deadline,
+  future or runtime. The transaction does not qualify the transport, and the
+  embedded browser console remains unchanged.
 
 The only workspace edge is the canonical runtime-neutral
 `i2pr-i2pcontrol`; external dependencies serde/serde_json/thiserror/zeroize are

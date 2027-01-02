@@ -7,10 +7,7 @@ mod overview;
 mod wire;
 
 pub use endpoint::{EndpointIntent, SecurityIntent};
-pub use overview::{
-    OverviewExchange, OverviewField, OverviewResult, OverviewTransport, OverviewTransportError,
-    OverviewValue,
-};
+pub use overview::{OverviewField, OverviewRead, OverviewResult, OverviewStep, OverviewValue};
 pub use wire::{
     Client, ClientError, Next, ReadIntent, ReadReply, RouterField, TunnelName, WireRequest,
 };

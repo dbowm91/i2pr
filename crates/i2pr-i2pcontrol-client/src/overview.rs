@@ -1,9 +1,5 @@
 //! Typed overview reads driven by an independently bounded transport.
 
-use std::{future::Future, pin::Pin};
-
-use zeroize::Zeroizing;
-
 use crate::{
     Client, ClientError, EndpointIntent, Next, ReadIntent, ReadReply, RouterField, WireRequest,
 };
@@ -60,29 +56,6 @@ pub enum OverviewResult {
     Failed,
 }
 
-/// Opaque transport failure; do not include peer response text or secrets.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct OverviewTransportError;
-
-pub type OverviewExchange<'a> =
-    Pin<Box<dyn Future<Output = Result<Zeroizing<Vec<u8>>, OverviewTransportError>> + Send + 'a>>;
-
-/// Caller-owned, cancellation-safe exchange for one fixed endpoint.
-///
-/// The implementer must verify the endpoint's transport intent (including
-/// explicit CA/name for HTTPS), enforce bounded framing before parsing and
-/// bounded response bodies, and never retry or redirect a request. The caller
-/// must apply one absolute deadline to the entire `Client::read_overview`
-/// future, not reset it for each exchange. This crate supplies neither I/O nor
-/// a clock; merely implementing this trait does not qualify a transport.
-pub trait OverviewTransport: Send {
-    fn exchange<'a>(
-        &'a mut self,
-        endpoint: &'a EndpointIntent,
-        request: &'a WireRequest,
-    ) -> OverviewExchange<'a>;
-}
-
 fn classify(error: ClientError) -> OverviewResult {
     match error {
         ClientError::UnsupportedMethod | ClientError::UnsupportedApi => OverviewResult::Unsupported,
@@ -110,12 +83,55 @@ fn project(field: OverviewField, reply: ReadReply) -> OverviewResult {
     value.map_or(OverviewResult::Unknown, OverviewResult::Returned)
 }
 
-struct PendingRead<'a> {
+/// A single-flight typed read. The caller supplies a bounded response to
+/// each request, using one absolute deadline across all exchanges. It must
+/// verify the endpoint's transport intent, bound HTTP framing before parsing
+/// and never retry or redirect requests. Dropping an unfinished transaction
+/// clears its pending operation and token.
+pub struct OverviewRead<'a> {
     client: &'a mut Client,
+    field: OverviewField,
+    request: WireRequest,
+    exchanges: usize,
     finished: bool,
 }
 
-impl Drop for PendingRead<'_> {
+pub enum OverviewStep<'a> {
+    Send(OverviewRead<'a>),
+    Returned(OverviewResult),
+}
+
+impl OverviewRead<'_> {
+    pub fn endpoint(&self) -> &EndpointIntent {
+        self.client.endpoint()
+    }
+
+    pub fn request(&self) -> &WireRequest {
+        &self.request
+    }
+}
+
+impl<'a> OverviewRead<'a> {
+    /// Consume the response for the current request. Only the canonical
+    /// explicitly token-rejected read may be replayed.
+    pub fn complete(mut self, body: &[u8]) -> OverviewStep<'a> {
+        match self.client.complete(body) {
+            Ok(Next::Send(next)) if self.exchanges < MAX_EXCHANGES => {
+                self.request = next;
+                self.exchanges += 1;
+                OverviewStep::Send(self)
+            }
+            Ok(Next::Returned(reply)) => {
+                self.finished = true;
+                OverviewStep::Returned(project(self.field, reply))
+            }
+            Err(error) => OverviewStep::Returned(classify(error)),
+            Ok(Next::Send(_)) => OverviewStep::Returned(OverviewResult::Failed),
+        }
+    }
+}
+
+impl Drop for OverviewRead<'_> {
     fn drop(&mut self) {
         if !self.finished {
             self.client.abort();
@@ -124,61 +140,26 @@ impl Drop for PendingRead<'_> {
 }
 
 impl Client {
-    /// Fetch one typed overview scalar with the caller-owned transport.
-    ///
-    /// Authentication and at most one explicitly token-rejected read replay
-    /// share the owner's absolute deadline. Cancellation or transport failure
-    /// clears the pending operation and token, never starts another exchange.
-    /// A missing, malformed or unsupported value cannot become a false zero.
-    pub async fn read_overview<T: OverviewTransport>(
-        &mut self,
-        transport: &mut T,
-        field: OverviewField,
-    ) -> OverviewResult {
-        let mut request = match self.begin(ReadIntent::RouterInfo(field.selector())) {
+    /// Start one typed overview transaction without owning any I/O or clock.
+    pub fn read_overview(&mut self, field: OverviewField) -> OverviewStep<'_> {
+        let request = match self.begin(ReadIntent::RouterInfo(field.selector())) {
             Ok(request) => request,
-            Err(error) => return classify(error),
+            Err(error) => return OverviewStep::Returned(classify(error)),
         };
-        let mut pending = PendingRead {
+        OverviewStep::Send(OverviewRead {
             client: self,
+            field,
+            request,
+            exchanges: 1,
             finished: false,
-        };
-        for _ in 0..MAX_EXCHANGES {
-            let body = match transport
-                .exchange(pending.client.endpoint(), &request)
-                .await
-            {
-                Ok(body) => body,
-                Err(_) => return OverviewResult::Failed,
-            };
-            match pending.client.complete(&body) {
-                Ok(Next::Send(next)) => request = next,
-                Ok(Next::Returned(reply)) => {
-                    pending.finished = true;
-                    return project(field, reply);
-                }
-                Err(error) => return classify(error),
-            }
-        }
-        OverviewResult::Failed
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::task::{Context, Poll, Waker};
-
-    struct Held;
-    impl OverviewTransport for Held {
-        fn exchange<'a>(
-            &'a mut self,
-            _endpoint: &'a EndpointIntent,
-            _request: &'a WireRequest,
-        ) -> OverviewExchange<'a> {
-            Box::pin(std::future::pending())
-        }
-    }
+    use zeroize::Zeroizing;
 
     #[test]
     fn dropping_read_clears_pending_state_and_requires_new_authentication() {
@@ -202,12 +183,11 @@ mod tests {
             client.complete(body.as_bytes()),
             Ok(Next::Returned(_))
         ));
-        let mut held = Held;
-        {
-            let mut read = Box::pin(client.read_overview(&mut held, OverviewField::Uptime));
-            let mut cx = Context::from_waker(Waker::noop());
-            assert!(matches!(read.as_mut().poll(&mut cx), Poll::Pending));
-        }
+        let OverviewStep::Send(read) = client.read_overview(OverviewField::Uptime) else {
+            panic!("read should advance to the transport");
+        };
+        assert_eq!(read.request().id(), wire.id() + 1);
+        drop(read);
         let next = client
             .begin(ReadIntent::RouterInfo(RouterField::Status))
             .unwrap();

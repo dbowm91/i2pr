@@ -6,8 +6,7 @@ mod donor;
 mod wire;
 
 use i2pr_i2pcontrol_client::{
-    Client, EndpointIntent, OverviewExchange as Exchange, OverviewField as Field, OverviewResult,
-    OverviewTransport as Transport, OverviewTransportError as TransportError,
+    Client, EndpointIntent, OverviewField as Field, OverviewResult, OverviewStep,
     OverviewValue as Value, WireRequest,
 };
 use std::collections::VecDeque;
@@ -224,8 +223,34 @@ enum Outcome {
     Cancelled,
 }
 
+type Exchange<'a> = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Zeroizing<Vec<u8>>, TransportError>> + Send + 'a>,
+>;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct TransportError;
+trait Transport: Send {
+    fn exchange<'a>(
+        &'a mut self,
+        endpoint: &'a EndpointIntent,
+        request: &'a WireRequest,
+    ) -> Exchange<'a>;
+}
+
 async fn transact<T: Transport>(client: &mut Client, transport: &mut T, field: Field) -> Outcome {
-    match client.read_overview(transport, field).await {
+    let mut step = client.read_overview(field);
+    let result = loop {
+        match step {
+            OverviewStep::Send(read) => {
+                let body = match transport.exchange(read.endpoint(), read.request()).await {
+                    Ok(body) => body,
+                    Err(_) => return Outcome::Failure(Disposition::Failed),
+                };
+                step = read.complete(&body);
+            }
+            OverviewStep::Returned(result) => break result,
+        }
+    };
+    match result {
         OverviewResult::Returned(value) => Outcome::Value(value),
         OverviewResult::Unknown => Outcome::Failure(Disposition::Unknown),
         OverviewResult::Unavailable => Outcome::Failure(Disposition::Unavailable),
