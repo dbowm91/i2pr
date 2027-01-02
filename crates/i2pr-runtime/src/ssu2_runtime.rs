@@ -2115,6 +2115,11 @@ fn subnet_down(map: &mut HashMap<SubnetKey, usize>, key: &SubnetKey) {
     }
 }
 
+struct InstalledLocalRouterInfo {
+    encoded: Vec<u8>,
+    pinned_unpublished_ntcp2: bool,
+}
+
 /// Shared runtime state behind one `Clone` service owner.
 struct Shared {
     config: Ssu2RuntimeConfig,
@@ -2122,7 +2127,7 @@ struct Shared {
     local_peer: PeerId,
     local_static: [u8; 32],
     local_intro: IntroKey,
-    local_router_info: Mutex<Vec<u8>>,
+    local_router_info: Mutex<InstalledLocalRouterInfo>,
     local_router_info_generation: AtomicU64,
     local_mtu: u16,
     controlled_mtu: bool,
@@ -2631,7 +2636,10 @@ impl Ssu2RuntimeService {
                 local_peer: PeerId::from_hash(identity.router_hash),
                 local_static: identity.static_secret_bytes,
                 local_intro: identity.intro_key,
-                local_router_info: Mutex::new(identity.router_info),
+                local_router_info: Mutex::new(InstalledLocalRouterInfo {
+                    encoded: identity.router_info,
+                    pinned_unpublished_ntcp2: false,
+                }),
                 local_router_info_generation: AtomicU64::new(0),
                 local_mtu,
                 controlled_mtu,
@@ -5535,7 +5543,7 @@ impl Ssu2RuntimeService {
         self.shared
             .local_router_info
             .lock()
-            .map(|installed| installed.clone())
+            .map(|installed| installed.encoded.clone())
             .ok()
     }
 
@@ -5614,7 +5622,9 @@ impl Ssu2RuntimeService {
     /// from the candidate. A stale generation cannot replace the record.
     ///
     /// This is a separate install authority; it confers no listener, dial,
-    /// publication, or reachability grant.
+    /// publication, or reachability grant. Ordinary installation cannot
+    /// replace the pinned composition; an owner-authorized withdrawal or
+    /// change of composition needs a distinct transition.
     pub fn install_unpublished_ntcp2_router_info(
         &self,
         encoded: Vec<u8>,
@@ -5665,6 +5675,7 @@ impl Ssu2RuntimeService {
             .local_router_info
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?
+            .encoded
             .clone();
         let current = RouterInfo::decode(
             &current_bytes,
@@ -5934,17 +5945,26 @@ impl Ssu2RuntimeService {
             .local_router_info
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
-        if let LocalNtcp2Install::Unpublished {
-            expected_generation,
-            ..
-        } = ntcp2_install
-            && (self.local_router_info_generation() != expected_generation
-                || *current != current_bytes
-                || expected_generation == u64::MAX)
-        {
-            return Err(Ssu2PublicationUnavailable::InvalidPublication);
+        match ntcp2_install {
+            LocalNtcp2Install::Unpublished {
+                expected_generation,
+                ..
+            } => {
+                if self.local_router_info_generation() != expected_generation
+                    || current.encoded != current_bytes
+                    || expected_generation == u64::MAX
+                {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+                current.pinned_unpublished_ntcp2 = true;
+            }
+            LocalNtcp2Install::Absent | LocalNtcp2Install::Bound(_) => {
+                if current.pinned_unpublished_ntcp2 {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+            }
         }
-        *current = encoded;
+        current.encoded = encoded;
         self.shared
             .local_router_info_generation
             .fetch_add(1, Ordering::Relaxed);
@@ -7977,7 +7997,7 @@ impl Ssu2RuntimeService {
             Vec::new()
         };
         let router_info = match self.shared.local_router_info.lock() {
-            Ok(bytes) => bytes.clone(),
+            Ok(installed) => installed.encoded.clone(),
             Err(_) => return false,
         };
         let confirmed_params = ConfirmedParams {
@@ -12630,12 +12650,13 @@ mod tests {
             .install_local_router_info(replacement.clone(), path_wall_secs() * 1000)
             .expect("install matching local identity and SSU2 binding");
         assert_eq!(
-            *fixture
+            fixture
                 .service
                 .shared
                 .local_router_info
                 .lock()
-                .expect("local RouterInfo"),
+                .expect("local RouterInfo")
+                .encoded,
             replacement
         );
         shutdown_path_fixture(fixture).await;
@@ -13096,12 +13117,13 @@ mod tests {
             .expect("second install");
         assert_eq!(fixture.service.local_router_info_generation(), 2);
         assert_eq!(
-            *fixture
+            fixture
                 .service
                 .shared
                 .local_router_info
                 .lock()
-                .expect("local RouterInfo"),
+                .expect("local RouterInfo")
+                .encoded,
             second
         );
         shutdown_path_fixture(fixture).await;

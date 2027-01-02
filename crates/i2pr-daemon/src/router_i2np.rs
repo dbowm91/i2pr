@@ -5820,6 +5820,15 @@ mod tests {
         );
         assert_eq!(service.local_router_info_generation(), generation + 1);
 
+        // The original admitted SSU2-only record cannot silently withdraw
+        // the pinned composition through the ordinary refresh authority.
+        assert_eq!(service.install_local_router_info(rebuilt, now_ms), invalid);
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(candidate_bytes.clone())
+        );
+        assert_eq!(service.local_router_info_generation(), generation + 1);
+
         assert_eq!(
             refresh_local_router_info_record(
                 &bundle_a,
