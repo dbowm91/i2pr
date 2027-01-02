@@ -555,7 +555,7 @@ fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<Strin
         &sources.floodfill,
     ]
     .iter()
-    .any(|source| code_view(source).contains("install_unpublished_ntcp2_router_info"))
+    .any(|source| activates_static_only_install(&code_view(source)))
     {
         return Some(
             "the unactivated static-only install authority must have no daemon owner".to_owned(),
@@ -807,13 +807,23 @@ fn the_probe_fires_when_the_plain_install_admits_an_ntcp2_address() {
     );
 }
 
+fn activates_static_only_install(source: &str) -> bool {
+    source.contains("install_unpublished_ntcp2_router_info")
+        || source.contains("suppress_ssu2_host_in_pinned_router_info")
+}
+
 #[test]
 fn the_probe_fires_when_the_unactivated_owner_gains_a_daemon_caller() {
-    let mut sources = Sources::from_tree();
-    sources.composition.push_str(
-        "\nfn accidental_activation() { owner.install_unpublished_ntcp2_router_info(); }\n",
-    );
-    assert!(rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some());
+    for method in [
+        "install_unpublished_ntcp2_router_info",
+        "suppress_ssu2_host_in_pinned_router_info",
+    ] {
+        let mut sources = Sources::from_tree();
+        sources.composition.push_str(&format!(
+            "\nfn accidental_activation() {{ owner.{method}(); }}\n",
+        ));
+        assert!(rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some());
+    }
 }
 
 #[test]
@@ -827,7 +837,7 @@ fn no_daemon_source_activates_static_only_install_authority() {
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let source = fs::read_to_string(&path).expect("source file");
                 assert!(
-                    !code_view(&source).contains("install_unpublished_ntcp2_router_info"),
+                    !activates_static_only_install(&code_view(&source)),
                     "unactivated authority unexpectedly used in {}",
                     path.display()
                 );

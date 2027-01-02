@@ -1758,13 +1758,21 @@ pub enum Ssu2PublicationUnavailable {
 }
 
 #[derive(Clone, Copy)]
-enum LocalNtcp2Install {
+enum LocalNtcp2Install<'a> {
     Absent,
     Bound(SocketAddr),
     Unpublished {
         expected_owner: Hash,
         expected_static: [u8; 32],
         expected_generation: u64,
+    },
+    SuppressSsu2Host {
+        expected_owner: Hash,
+        expected_static: [u8; 32],
+        expected_generation: u64,
+        expected_previous: &'a [u8],
+        owned_v4: Option<SocketAddr>,
+        owned_v6: Option<SocketAddr>,
     },
 }
 
@@ -1782,6 +1790,44 @@ fn static_only_ntcp2_matches(address: &RouterAddress, expected_static: &[u8; 32]
     parsed.endpoint().is_none()
         && parsed.obfuscation_iv().is_none()
         && parsed.static_public_key().as_bytes() == expected_static
+}
+
+/// Checks the only admitted successor: remove a direct host and reduce
+/// capabilities to its original family, preserving all other address material.
+fn static_only_ssu2_host_suppression(previous: &RouterAddress, next: &RouterAddress) -> bool {
+    if previous.transport_style() != "SSU2"
+        || next.transport_style() != "SSU2"
+        || previous.cost() != next.cost()
+        || previous.expiration() != next.expiration()
+    {
+        return false;
+    }
+    let (Ok(previous_parsed), Ok(next_parsed)) = (
+        Ssu2RouterAddress::parse(previous),
+        Ssu2RouterAddress::parse(next),
+    ) else {
+        return false;
+    };
+    let Some(endpoint) = previous_parsed.endpoint() else {
+        return false;
+    };
+    let family = if endpoint.ip().is_ipv4() { "4" } else { "6" };
+    next_parsed.address_class() == Ssu2AddressClass::UnpublishedStatic
+        && next.options().get("caps") == Some(family)
+        && next.options().get("host").is_none()
+        && next_parsed.port() == Some(endpoint.port())
+        && previous
+            .options()
+            .entries()
+            .iter()
+            .filter(|entry| !matches!(entry.key(), "host" | "caps"))
+            .all(|entry| next.options().get(entry.key()) == Some(entry.value()))
+        && next
+            .options()
+            .entries()
+            .iter()
+            .filter(|entry| entry.key() != "caps")
+            .all(|entry| previous.options().get(entry.key()) == Some(entry.value()))
 }
 
 /// Test-only deterministic pre-send datagram fault policy.
@@ -2368,6 +2414,42 @@ impl fmt::Debug for Ssu2ServiceHandle {
 }
 
 impl Ssu2ServiceHandle {
+    /// The noncloneable bound owner may replace an already-admitted static-only
+    /// composition with a signed successor that only suppresses its SSU2 host.
+    /// The current static NTCP2 record remains pinned. This is not a withdrawal,
+    /// new reachability grant, or independently sufficient NTCP2 readiness proof.
+    /// Caller supplies independently owned identity/key material and the exact
+    /// previous committed bytes and generation.
+    pub fn suppress_ssu2_host_in_pinned_router_info(
+        &mut self,
+        encoded: Vec<u8>,
+        wall_now_ms: u64,
+        expected_owner: Hash,
+        own_ntcp2_static: &X25519PrivateKey,
+        expected_generation: u64,
+        expected_previous: &[u8],
+    ) -> Result<(), Ssu2PublicationUnavailable> {
+        if self.inbound.is_closed() || (self.local_v4.is_none() && self.local_v6.is_none()) {
+            return Err(Ssu2PublicationUnavailable::NoBoundSocket);
+        }
+        // The current seam can prove only one bound family's live handoff.
+        if self.local_v4.is_some() && self.local_v6.is_some() {
+            return Err(Ssu2PublicationUnavailable::InvalidPublication);
+        }
+        self.service.install_local_router_info_inner(
+            encoded,
+            wall_now_ms,
+            LocalNtcp2Install::SuppressSsu2Host {
+                expected_owner,
+                expected_static: own_ntcp2_static.public_bytes(),
+                expected_generation,
+                expected_previous,
+                owned_v4: self.local_v4,
+                owned_v6: self.local_v6,
+            },
+        )
+    }
+
     /// Returns the owning service for dial/send/close/snapshot calls.
     pub const fn service(&self) -> &Ssu2RuntimeService {
         &self.service
@@ -5648,7 +5730,7 @@ impl Ssu2RuntimeService {
         &self,
         encoded: Vec<u8>,
         wall_now_ms: u64,
-        ntcp2_install: LocalNtcp2Install,
+        ntcp2_install: LocalNtcp2Install<'_>,
     ) -> Result<(), Ssu2PublicationUnavailable> {
         if self.shared.shutdown.is_cancelled() {
             return Err(Ssu2PublicationUnavailable::Closed);
@@ -5768,6 +5850,28 @@ impl Ssu2RuntimeService {
                     && ntcp2_addresses.len() == 1
                     && static_only_ntcp2_matches(ntcp2_addresses[0], &expected_static)
             }
+            LocalNtcp2Install::SuppressSsu2Host {
+                expected_owner,
+                expected_static,
+                expected_generation,
+                expected_previous,
+                ..
+            } => {
+                expected_owner == self.shared.local_peer.hash()
+                    && current_bytes == expected_previous
+                    && self.local_router_info_generation() == expected_generation
+                    && info.published().as_millis() >= current.published().as_millis()
+                    && current.addresses().len() == 2
+                    && info.addresses().len() == 2
+                    && static_only_ntcp2_matches(&current.addresses()[1], &expected_static)
+                    && info.addresses()[1] == current.addresses()[1]
+                    && static_only_ssu2_host_suppression(
+                        &current.addresses()[0],
+                        &info.addresses()[0],
+                    )
+                    && info.options() == current.options()
+                    && info.peers() == current.peers()
+            }
         };
         if info.options().get("netId") != current.options().get("netId")
             || ssu2_count > 1
@@ -5792,6 +5896,18 @@ impl Ssu2RuntimeService {
             .sockets
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
+        let owned_host_suppression =
+            if let LocalNtcp2Install::SuppressSsu2Host {
+                owned_v4, owned_v6, ..
+            } = ntcp2_install
+            {
+                if (owned_v4, owned_v6) != (sockets.v4, sockets.v6) {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+                true
+            } else {
+                false
+            };
         let expected_static = X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes();
         // Every SSU2 address the record carries must name the
         // router's own bound endpoint with the router's own static and
@@ -5921,7 +6037,9 @@ impl Ssu2RuntimeService {
                 break;
             }
         }
-        drop(sockets);
+        // Only the new owner transition keeps the bound socket facts stable
+        // until commit. Legacy installs retain their existing lock lifetime.
+        let _owned_socket_guard = owned_host_suppression.then_some(sockets);
         if let Some(reason) = refusal {
             match reason {
                 Ssu2PublicationUnavailable::StalePeerTestCapability => {
@@ -5957,6 +6075,23 @@ impl Ssu2RuntimeService {
                     return Err(Ssu2PublicationUnavailable::InvalidPublication);
                 }
                 current.pinned_unpublished_ntcp2 = true;
+            }
+            LocalNtcp2Install::SuppressSsu2Host {
+                expected_generation,
+                expected_previous,
+                ..
+            } => {
+                if self.shared.shutdown.is_cancelled() {
+                    return Err(Ssu2PublicationUnavailable::Closed);
+                }
+                if !current.pinned_unpublished_ntcp2
+                    || self.local_router_info_generation() != expected_generation
+                    || current.encoded != current_bytes
+                    || current.encoded != expected_previous
+                    || expected_generation == u64::MAX
+                {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
             }
             LocalNtcp2Install::Absent | LocalNtcp2Install::Bound(_) => {
                 if current.pinned_unpublished_ntcp2 {

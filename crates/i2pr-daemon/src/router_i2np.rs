@@ -5465,7 +5465,7 @@ mod tests {
         let ssu_token = CancellationToken::new();
         let ssu_scope =
             ChildScope::for_test(&ssu_token, i2pr_runtime::ChildFailurePolicy::FailParent);
-        let ssu_handle = ssu_service
+        let mut ssu_handle = ssu_service
             .start(&ssu_scope, &crate::config::Ssu2Config { port: 0, ..config })
             .await
             .expect("actual loopback UDP owner");
@@ -5805,7 +5805,7 @@ mod tests {
             ),
             invalid
         );
-        assert_eq!(service.installed_local_router_info(), Some(before));
+        assert_eq!(service.installed_local_router_info(), Some(before.clone()));
         assert_eq!(service.local_router_info_generation(), generation);
         install(candidate_bytes.clone(), owner_hash, &own_static, generation)
             .expect("explicit pinned authority installs");
@@ -6020,6 +6020,142 @@ mod tests {
         assert_eq!(service.local_router_info_generation(), generation + 2);
         let committed = service.installed_local_router_info().unwrap();
         assert!(committed == next_a || committed == next_b);
+
+        // Only the bound owner, not the cloneable publication service, can
+        // suppress the SSU2 host while preserving the admitted static pin.
+        let previous =
+            RouterInfo::decode(&committed, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES).unwrap();
+        let suppressed_address = |caps: &str| {
+            let source = &previous.addresses()[0];
+            let mut options = source
+                .options()
+                .entries()
+                .iter()
+                .filter(|entry| !matches!(entry.key(), "host" | "caps"))
+                .map(|entry| (entry.key().to_owned(), entry.value().to_owned()))
+                .collect::<Vec<_>>();
+            options.push(("caps".to_owned(), caps.to_owned()));
+            RouterAddress::new(
+                source.cost(),
+                source.expiration(),
+                "SSU2".to_owned(),
+                Mapping::from_entries(options).unwrap(),
+            )
+            .unwrap()
+        };
+        let successor_date = Date::from_millis(previous.published().as_millis() + 1);
+        let successor = |bundle: &RouterIdentityBundle, address: RouterAddress, date: Date| {
+            bundle
+                .sign_router_info(
+                    date,
+                    vec![address, previous.addresses()[1].clone()],
+                    previous.peers().to_vec(),
+                    previous.options().clone(),
+                )
+                .unwrap()
+                .encode_to_vec(constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES)
+                .unwrap()
+        };
+        let hostless = successor(&bundle_a, suppressed_address("4"), successor_date);
+        let unchanged = generation + 2;
+        let mut suppress = |bytes, owner, key: &X25519PrivateKey, expected, saved: &[u8]| {
+            ssu_handle.handle.suppress_ssu2_host_in_pinned_router_info(
+                bytes,
+                now_ms + 1_000,
+                owner,
+                key,
+                expected,
+                saved,
+            )
+        };
+        let mut refuse = |bytes, owner, key: &X25519PrivateKey, expected, saved: &[u8]| {
+            assert_eq!(suppress(bytes, owner, key, expected, saved), invalid);
+            assert_eq!(
+                service.installed_local_router_info(),
+                Some(committed.clone())
+            );
+            assert_eq!(service.local_router_info_generation(), unchanged);
+        };
+        refuse(
+            hostless.clone(),
+            owner_hash,
+            &own_static,
+            unchanged - 1,
+            &committed,
+        );
+        refuse(
+            hostless.clone(),
+            owner_hash,
+            &own_static,
+            unchanged,
+            &candidate_bytes,
+        );
+        refuse(
+            hostless.clone(),
+            owner_hash,
+            &wrong_static,
+            unchanged,
+            &committed,
+        );
+        refuse(
+            hostless.clone(),
+            Hash::from_bytes(hash_b),
+            &own_static,
+            unchanged,
+            &committed,
+        );
+        for bytes in [
+            successor(&bundle_b, suppressed_address("4"), successor_date),
+            successor(
+                &bundle_a,
+                suppressed_address("4"),
+                Date::from_millis(previous.published().as_millis() - 1),
+            ),
+            successor(&bundle_a, previous.addresses()[0].clone(), successor_date),
+            successor(&bundle_a, suppressed_address("4B"), successor_date),
+        ] {
+            refuse(bytes, owner_hash, &own_static, unchanged, &committed);
+        }
+        suppress(
+            hostless.clone(),
+            owner_hash,
+            &own_static,
+            unchanged,
+            &committed,
+        )
+        .expect("bound owner admits a hostless successor");
+        assert_eq!(
+            suppress(
+                hostless.clone(),
+                owner_hash,
+                &own_static,
+                unchanged,
+                &committed
+            ),
+            invalid
+        );
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(hostless.clone())
+        );
+        assert_eq!(service.local_router_info_generation(), unchanged + 1);
+        let installed =
+            RouterInfo::decode(&hostless, constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES).unwrap();
+        i2pr_crypto::verify_router_info(&installed).unwrap();
+        assert_eq!(installed.addresses()[1], previous.addresses()[1]);
+        assert!(
+            Ssu2RouterAddress::parse(&installed.addresses()[0])
+                .unwrap()
+                .endpoint()
+                .is_none()
+        );
+        assert_eq!(
+            service.install_local_router_info(before.clone(), now_ms),
+            invalid
+        );
+        assert_eq!(service.installed_local_router_info(), Some(hostless));
+        assert_eq!(service.local_router_info_generation(), unchanged + 1);
+
         outbound.close();
         inbound.close();
         listener.shutdown();
