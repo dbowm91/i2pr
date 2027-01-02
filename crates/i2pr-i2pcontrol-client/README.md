@@ -83,4 +83,4 @@ selector.
 [Proposal 170](https://www.i2p.net/en/proposals/170-i2pcontrol-expansion/) ·
 [Source repository](https://github.com/dbowm91/i2pr)
 
-MIT. See LICENSE.
+MIT. See the [repository license](../../LICENSE).

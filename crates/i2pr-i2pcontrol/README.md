@@ -7,8 +7,7 @@ validation. It does not connect to a router, authenticate a session, own
 tokens, access storage or implement a transport.
 
 The same contract is used by I2PR's control service and the independent
-read-only client. Consumers should select the version matched to their
-client. An inventory entry describes the wire/domain contract, not a claim
+read-only client. Consumers should use the contract and client from the same local checkout. An inventory entry describes the wire/domain contract, not a claim
 that every router or implementation supports the capability.
 
 ```rust
@@ -27,4 +26,4 @@ authorization, deadlines, transport security and input admission.
 [Proposal 170](https://www.i2p.net/en/proposals/170-i2pcontrol-expansion/) ·
 [Source repository](https://github.com/dbowm91/i2pr)
 
-MIT. See LICENSE.
+MIT. See the [repository license](../../LICENSE).

@@ -5,13 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 repository.workspace = true
 license.workspace = true
-description = "Runtime-neutral read-only I2PControl client with typed overview, tunnel and address-book transactions"
-readme = "README.md"
-include = ["src/**", "tests/**", "Cargo.toml", "README.md", "LICENSE"]
-publish = ["crates-io"]
+publish = false
 
 [dependencies]
-i2pr-i2pcontrol = { path = "../i2pr-i2pcontrol", version = "=0.1.0" }
+i2pr-i2pcontrol = { path = "../i2pr-i2pcontrol" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
