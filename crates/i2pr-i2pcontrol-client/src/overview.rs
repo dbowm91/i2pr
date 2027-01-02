@@ -1,10 +1,9 @@
 //! Typed overview reads driven by an independently bounded transport.
 
 use crate::{
-    Client, ClientError, EndpointIntent, Next, ReadIntent, ReadReply, RouterField, WireRequest,
+    Client, ReadIntent, ReadReply, RouterField,
+    read::{ReadResult, ReadStep, TypedRead},
 };
-
-const MAX_EXCHANGES: usize = 4;
 const MAX_TEXT_BYTES: usize = 128;
 
 /// Closed scalar overview selection. No method names or caller-defined keys.
@@ -46,23 +45,9 @@ pub enum OverviewValue {
     Integer(i64),
 }
 
-/// No raw result map or peer error detail crosses this projection.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum OverviewResult {
-    Returned(OverviewValue),
-    Unknown,
-    Unavailable,
-    Unsupported,
-    Failed,
-}
-
-fn classify(error: ClientError) -> OverviewResult {
-    match error {
-        ClientError::UnsupportedMethod | ClientError::UnsupportedApi => OverviewResult::Unsupported,
-        ClientError::Unavailable => OverviewResult::Unavailable,
-        _ => OverviewResult::Failed,
-    }
-}
+pub type OverviewResult = ReadResult<OverviewValue>;
+pub type OverviewRead<'a> = TypedRead<'a, OverviewValue, OverviewField>;
+pub type OverviewStep<'a> = ReadStep<'a, OverviewValue, OverviewField>;
 
 fn project(field: OverviewField, reply: ReadReply) -> OverviewResult {
     let mut result = reply.into_result();
@@ -83,82 +68,17 @@ fn project(field: OverviewField, reply: ReadReply) -> OverviewResult {
     value.map_or(OverviewResult::Unknown, OverviewResult::Returned)
 }
 
-/// A single-flight typed read. The caller supplies a bounded response to
-/// each request, using one absolute deadline across all exchanges. It must
-/// verify the endpoint's transport intent, bound HTTP framing before parsing
-/// and never retry or redirect requests. Dropping an unfinished transaction
-/// clears its pending operation and token.
-pub struct OverviewRead<'a> {
-    client: &'a mut Client,
-    field: OverviewField,
-    request: WireRequest,
-    exchanges: usize,
-    finished: bool,
-}
-
-pub enum OverviewStep<'a> {
-    Send(OverviewRead<'a>),
-    Returned(OverviewResult),
-}
-
-impl OverviewRead<'_> {
-    pub fn endpoint(&self) -> &EndpointIntent {
-        self.client.endpoint()
-    }
-
-    pub fn request(&self) -> &WireRequest {
-        &self.request
-    }
-}
-
-impl<'a> OverviewRead<'a> {
-    /// Consume the response for the current request. Only the canonical
-    /// explicitly token-rejected read may be replayed.
-    pub fn complete(mut self, body: &[u8]) -> OverviewStep<'a> {
-        match self.client.complete(body) {
-            Ok(Next::Send(next)) if self.exchanges < MAX_EXCHANGES => {
-                self.request = next;
-                self.exchanges += 1;
-                OverviewStep::Send(self)
-            }
-            Ok(Next::Returned(reply)) => {
-                self.finished = true;
-                OverviewStep::Returned(project(self.field, reply))
-            }
-            Err(error) => OverviewStep::Returned(classify(error)),
-            Ok(Next::Send(_)) => OverviewStep::Returned(OverviewResult::Failed),
-        }
-    }
-}
-
-impl Drop for OverviewRead<'_> {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.client.abort();
-        }
-    }
-}
-
 impl Client {
     /// Start one typed overview transaction without owning any I/O or clock.
     pub fn read_overview(&mut self, field: OverviewField) -> OverviewStep<'_> {
-        let request = match self.begin(ReadIntent::RouterInfo(field.selector())) {
-            Ok(request) => request,
-            Err(error) => return OverviewStep::Returned(classify(error)),
-        };
-        OverviewStep::Send(OverviewRead {
-            client: self,
-            field,
-            request,
-            exchanges: 1,
-            finished: false,
-        })
+        self.read_typed(ReadIntent::RouterInfo(field.selector()), field, project)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{EndpointIntent, Next};
     use zeroize::Zeroizing;
 
     #[test]

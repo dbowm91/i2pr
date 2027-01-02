@@ -765,9 +765,8 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
             service.name()
         );
     }
-    // Availability census: 27 live (5 base + 6 address-book
-    // + 16 remaining sources) + 1 publish-gated (router.hash, whose
-    // identity publication is not wired) + 1 unavailable (router news,
+    // Availability census: 25 available + 3 publish-gated
+    // (router.hash and the selected NetDB known/active peer owners) + 1 unavailable (router news,
     // refused by the news conflict rules) + 1 permitted-neutral (clock
     // skew, justified by the Proposal's null allowance).
     let mut available = 0;
@@ -820,9 +819,9 @@ fn plan288_source_matrix_mirrors_frozen_inventories() {
         ),
         "router.hash must be Plan 288 publish-gated"
     );
-    assert_eq!(available, 27);
+    assert_eq!(available, 25);
     assert_eq!(gated_288, 1);
-    assert_eq!(gated_295, 0);
+    assert_eq!(gated_295, 2);
     assert_eq!(gated, gated_288 + gated_295);
     assert_eq!(unavailable, 1);
     assert_eq!(unavailable_294, 0);

@@ -431,24 +431,27 @@ impl ControlDispatcher {
                     Duration::ZERO,
                 );
             };
-            match router_info_result(selector, &self.inspection, uptime_secs) {
+            let owner_value = if field.key == "i2p.router.netdb.knownpeers" {
+                crate::i2pcontrol_inspection::proposal_known_peer_count(&self.inspection)
+            } else {
+                router_info_result(selector, &self.inspection, uptime_secs)
+            };
+            match owner_value {
                 Ok(value) => {
                     let value = match field.key {
-                        "i2p.router.netdb.knownpeers" | "i2p.router.netdb.activepeers" => {
-                            match value.as_array() {
-                                Some(peers) => serde_json::Value::from(peers.len() as u64),
-                                None => {
-                                    return (
-                                        error_envelope(
-                                            id,
-                                            JsonRpcErrorCode::InternalError.code(),
-                                            "RouterInfo owner returned an invalid field shape",
-                                        ),
-                                        Duration::ZERO,
-                                    );
-                                }
+                        "i2p.router.netdb.activepeers" => match value.as_array() {
+                            Some(peers) => serde_json::Value::from(peers.len() as u64),
+                            None => {
+                                return (
+                                    error_envelope(
+                                        id,
+                                        JsonRpcErrorCode::InternalError.code(),
+                                        "RouterInfo owner returned an invalid field shape",
+                                    ),
+                                    Duration::ZERO,
+                                );
                             }
-                        }
+                        },
                         _ => value,
                     };
                     result.insert(field.key.to_owned(), value);

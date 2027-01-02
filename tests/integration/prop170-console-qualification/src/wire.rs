@@ -1126,8 +1126,9 @@ mod actual_listener {
             View::Fresh(Value::Text(ROUTER_STATUS_RUNNING.to_owned()))
         );
         assert_eq!(values[3], View::Status(Disposition::Unavailable));
-        assert_eq!(values[4], View::Status(Disposition::Failed));
-        assert_eq!(values[5], View::Status(Disposition::Failed));
+        // These selectors now report the exact unavailable owner state.
+        assert_eq!(values[4], View::Status(Disposition::Unavailable));
+        assert_eq!(values[5], View::Status(Disposition::Unavailable));
         // Synthetic owner-published view only, not a real live peer observation.
         server
             .state

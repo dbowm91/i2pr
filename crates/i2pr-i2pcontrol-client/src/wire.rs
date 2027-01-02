@@ -60,6 +60,9 @@ pub enum RouterField {
     NetworkStatus,
     KnownPeers,
     ActivePeers,
+    KnownPeerHashes,
+    ActivePeerHashes,
+    ActivePeerStats,
     TunnelInventory,
     PrivateBook,
     LocalBook,
@@ -75,6 +78,9 @@ impl RouterField {
             Self::NetworkStatus => "i2p.router.net.status",
             Self::KnownPeers => "i2p.router.netdb.knownpeers",
             Self::ActivePeers => "i2p.router.netdb.activepeers",
+            Self::KnownPeerHashes => "i2p.router.netdb.peers.list",
+            Self::ActivePeerHashes => "i2p.router.netdb.activepeers.list",
+            Self::ActivePeerStats => "i2p.router.netdb.activepeers.stats",
             Self::TunnelInventory => "i2p.router.net.tunnels.i2ptunnel",
             Self::PrivateBook => "i2p.router.addressbook.private.list",
             Self::LocalBook => "i2p.router.addressbook.local.list",
@@ -87,6 +93,10 @@ impl RouterField {
 #[derive(Clone, Eq, PartialEq)]
 pub struct TunnelName(String);
 impl TunnelName {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
     pub fn parse(name: &str) -> Result<Self, ClientError> {
         if name.is_empty()
             || name.len() > MAX_TUNNEL_NAME_LEN
@@ -286,7 +296,13 @@ impl Client {
     }
 
     fn complete_pending(&mut self, pending: Pending, body: &[u8]) -> Result<Next, ClientError> {
-        let result = decode(body, pending.id);
+        let unavailable = match (&pending.phase, &pending.read) {
+            (Phase::Read, ReadIntent::RouterInfo(field)) => {
+                crate::books::owner_gap(*field).or_else(|| crate::peers::owner_gap(*field))
+            }
+            _ => None,
+        };
+        let result = decode(body, pending.id, unavailable);
         match pending.phase {
             Phase::Authenticate => {
                 let mut result = result?;
@@ -342,7 +358,11 @@ fn reflects(value: &Value, secret: &str) -> bool {
     }
 }
 
-fn decode(body: &[u8], id: u64) -> Result<Map<String, Value>, ClientError> {
+fn decode(
+    body: &[u8],
+    id: u64,
+    unavailable: Option<&str>,
+) -> Result<Map<String, Value>, ClientError> {
     if body.len() > MAX_HTTP_BODY_BYTES {
         return Err(ClientError::BodyLimit);
     }
@@ -387,7 +407,10 @@ fn decode(body: &[u8], id: u64) -> Result<Map<String, Value>, ClientError> {
         -32006 => ClientError::UnsupportedApi,
         -32601 => ClientError::UnsupportedMethod,
         -32602 => ClientError::InvalidParams,
-        -32603 if message == "RouterInfo selector source is unavailable" => {
+        -32603
+            if message == "RouterInfo selector source is unavailable"
+                || unavailable == Some(message) =>
+        {
             ClientError::Unavailable
         }
         _ => ClientError::RemoteFailure,
@@ -523,6 +546,9 @@ mod tests {
             RouterField::NetworkStatus,
             RouterField::KnownPeers,
             RouterField::ActivePeers,
+            RouterField::KnownPeerHashes,
+            RouterField::ActivePeerHashes,
+            RouterField::ActivePeerStats,
             RouterField::TunnelInventory,
             RouterField::PrivateBook,
             RouterField::LocalBook,
@@ -701,6 +727,20 @@ mod tests {
         let r = authenticate(&mut c);
         assert!(matches!(
             c.complete(&error(r.id(), -32603, "something unavailable")),
+            Err(ClientError::RemoteFailure)
+        ));
+        let exact = crate::books::owner_gap(RouterField::LocalBook).unwrap();
+        let body = error(1, -32603, exact);
+        assert!(matches!(
+            decode(&body, 1, Some(exact)),
+            Err(ClientError::Unavailable)
+        ));
+        assert!(matches!(
+            decode(&body, 1, crate::books::owner_gap(RouterField::PrivateBook)),
+            Err(ClientError::RemoteFailure)
+        ));
+        assert!(matches!(
+            decode(&body, 1, None),
             Err(ClientError::RemoteFailure)
         ));
     }

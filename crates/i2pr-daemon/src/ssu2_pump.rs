@@ -300,7 +300,7 @@ pub(crate) async fn run_ssu2_central_pump(
         spawn_controlled_request_driven_lookup(
             &children,
             bootstrap.clone(),
-            local_router_info_rx.clone(),
+            owner.handle().service().committed_router_info(),
             owner.handle().delivery().clone(),
             ntcp2_delivery.clone(),
             ntcp2_max_active_links,
@@ -657,8 +657,9 @@ pub(crate) async fn run_ssu2_central_pump(
                                     .contains(&(inbound.peer, inbound.link_id))
                                 && reply_token_probe_sent.len()
                                     < ntcp2_max_active_links
-                                && let Some(local_info) =
-                                    local_router_info_rx.borrow().as_ref().cloned()
+                                && let Some(local_info) = crate::ntcp2_committed::current_dual_bytes(
+                                    &owner.handle().service().committed_router_info()
+                                )
                             {
                                 let mut rng = OsRng;
                                 let mut token_bytes = [0_u8; 4];

@@ -1363,3 +1363,87 @@ fn the_daemon_starts_with_the_introducer_role_enabled() {
         "the composition must not refuse the introducer role:\n{output}"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn initiator_only_process_second_signal_retires_live_ssu2_session() {
+    use i2pr_storage::{IdentityStore, Ssu2TransportIdentityStore};
+
+    let directory = tempfile::tempdir().expect("isolated test");
+    let data_dir = directory.path().join("state");
+    IdentityStore::prepare_directory(&data_dir).unwrap();
+    let bundle = RouterIdentityBundle::generate(&mut OsRng).unwrap();
+    let hash = bundle.identity().hash().unwrap();
+    IdentityStore::in_data_dir(&data_dir)
+        .save_new(&bundle)
+        .unwrap();
+    let keys = Ssu2TransportIdentityStore::in_data_dir(&data_dir)
+        .load_or_generate(*hash.as_bytes(), &mut OsRng)
+        .unwrap();
+    let reservation = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let endpoint = reservation.local_addr().unwrap();
+    let config_path = directory.path().join("router.toml");
+    let config = format!(
+        "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nbind_ipv6 = \"\"\nport = {}\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"initiator_only\"\n",
+        data_dir.to_string_lossy(),
+        endpoint.port()
+    );
+    std::fs::write(&config_path, &config).unwrap();
+    let peer = Fixture::start(&daemon_ssu2_config(&config), make_router_keys()).await;
+    peer.install_plain(wall_ms());
+    drop(reservation);
+    let mut child = RunningRouter::spawn(&config_path);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            assert!(child.child.try_wait().unwrap().is_none());
+            if std::net::UdpSocket::bind(endpoint).is_err() {
+                break;
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
+    })
+    .await
+    .expect("actual child owns loopback UDP socket");
+    let target = i2pr_runtime::Ssu2DialTarget::new(
+        PeerId::from_hash(hash),
+        hash,
+        endpoint,
+        i2pr_runtime::Ssu2PublicKey::new(keys.static_key().public_bytes()).unwrap(),
+        IntroKey::new(*keys.intro_key_bytes()),
+    )
+    .unwrap();
+    peer.handle
+        .dial(target, DIAL_TIMEOUT, &peer.token)
+        .await
+        .expect("real SSU2 authenticated session to daemon");
+    wait_for_active(&peer.handle, 1).await;
+    // Permit the actual daemon pump to observe the live session count.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    child.interrupt();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(
+        child.child.try_wait().unwrap().is_none(),
+        "first signal allows live sessions to retire"
+    );
+    assert_eq!(peer.handle.snapshot().active_sessions, 1);
+    assert!(
+        Command::new("kill")
+            .args(["-TERM", &child.child.id().to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let (status, output) = child.finish();
+    assert!(
+        status.success(),
+        "supervisor-completed second-signal shutdown"
+    );
+    assert!(output.contains("graceful shutdown: existing connections"));
+    assert!(output.contains("hard shutdown requested"));
+    assert!(output.contains("router shutdown cleanly"));
+    assert!(
+        std::net::UdpSocket::bind(endpoint).is_ok(),
+        "no owned listener remains"
+    );
+    peer.shutdown().await;
+}

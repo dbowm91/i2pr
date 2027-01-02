@@ -97,7 +97,7 @@ use i2pr_transport_ssu2::{
 };
 use rand_core::{OsRng, TryRngCore};
 use tokio::net::UdpSocket;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use zeroize::Zeroize;
 
 use crate::ntcp2_runtime::{DialAdmission, DialBackoffConfig, DialKey};
@@ -1758,13 +1758,21 @@ pub enum Ssu2PublicationUnavailable {
 }
 
 #[derive(Clone, Copy)]
-enum LocalNtcp2Install {
+enum LocalNtcp2Install<'a> {
     Absent,
     Bound(SocketAddr),
     Unpublished {
         expected_owner: Hash,
         expected_static: [u8; 32],
         expected_generation: u64,
+    },
+    SuppressSsu2Host {
+        expected_owner: Hash,
+        expected_static: [u8; 32],
+        expected_generation: u64,
+        expected_previous: &'a [u8],
+        owned_v4: Option<SocketAddr>,
+        owned_v6: Option<SocketAddr>,
     },
 }
 
@@ -1782,6 +1790,44 @@ fn static_only_ntcp2_matches(address: &RouterAddress, expected_static: &[u8; 32]
     parsed.endpoint().is_none()
         && parsed.obfuscation_iv().is_none()
         && parsed.static_public_key().as_bytes() == expected_static
+}
+
+/// Checks the only admitted successor: remove a direct host and reduce
+/// capabilities to its original family, preserving all other address material.
+fn static_only_ssu2_host_suppression(previous: &RouterAddress, next: &RouterAddress) -> bool {
+    if previous.transport_style() != "SSU2"
+        || next.transport_style() != "SSU2"
+        || previous.cost() != next.cost()
+        || previous.expiration() != next.expiration()
+    {
+        return false;
+    }
+    let (Ok(previous_parsed), Ok(next_parsed)) = (
+        Ssu2RouterAddress::parse(previous),
+        Ssu2RouterAddress::parse(next),
+    ) else {
+        return false;
+    };
+    let Some(endpoint) = previous_parsed.endpoint() else {
+        return false;
+    };
+    let family = if endpoint.ip().is_ipv4() { "4" } else { "6" };
+    next_parsed.address_class() == Ssu2AddressClass::UnpublishedStatic
+        && next.options().get("caps") == Some(family)
+        && next.options().get("host").is_none()
+        && next_parsed.port() == Some(endpoint.port())
+        && previous
+            .options()
+            .entries()
+            .iter()
+            .filter(|entry| !matches!(entry.key(), "host" | "caps"))
+            .all(|entry| next.options().get(entry.key()) == Some(entry.value()))
+        && next
+            .options()
+            .entries()
+            .iter()
+            .filter(|entry| entry.key() != "caps")
+            .all(|entry| previous.options().get(entry.key()) == Some(entry.value()))
 }
 
 /// Test-only deterministic pre-send datagram fault policy.
@@ -2115,6 +2161,21 @@ fn subnet_down(map: &mut HashMap<SubnetKey, usize>, key: &SubnetKey) {
     }
 }
 
+/// Current bound-owner commit, or an explicit unavailable generation.
+#[derive(Clone)]
+pub struct Ssu2CommittedRouterInfo {
+    /// Exact generation of this committed snapshot.
+    pub generation: u64,
+    /// Signed bytes admitted by the bound runtime owner; never startup fallback.
+    pub encoded: Option<Arc<Vec<u8>>>,
+}
+
+struct InstalledLocalRouterInfo {
+    encoded: Option<Vec<u8>>,
+    pinned_unpublished_ntcp2: bool,
+    bound_owner_ready: bool,
+}
+
 /// Shared runtime state behind one `Clone` service owner.
 struct Shared {
     config: Ssu2RuntimeConfig,
@@ -2122,8 +2183,9 @@ struct Shared {
     local_peer: PeerId,
     local_static: [u8; 32],
     local_intro: IntroKey,
-    local_router_info: Mutex<Vec<u8>>,
+    local_router_info: Mutex<InstalledLocalRouterInfo>,
     local_router_info_generation: AtomicU64,
+    committed_router_info: watch::Sender<Ssu2CommittedRouterInfo>,
     local_mtu: u16,
     controlled_mtu: bool,
     manager: TransportManager,
@@ -2132,6 +2194,7 @@ struct Shared {
     peer_relay: Ssu2PeerRelayService,
     notify: Notify,
     shutdown: CancellationToken,
+    start_claimed: AtomicBool,
     started_at: tokio::time::Instant,
     faults: Mutex<Option<Ssu2TestFaults>>,
     sockets: Mutex<ServiceSockets>,
@@ -2297,6 +2360,24 @@ impl fmt::Debug for Ssu2RuntimeService {
     }
 }
 
+/// A failed/cancelled start or a dead loop retires this exact one-shot
+/// service instance, including if a queued task is dropped before polling.
+struct Ssu2BindingGuard(Option<Ssu2RuntimeService>);
+
+impl Ssu2BindingGuard {
+    fn disarm(mut self) {
+        self.0.take();
+    }
+}
+
+impl Drop for Ssu2BindingGuard {
+    fn drop(&mut self) {
+        if let Some(service) = self.0.take() {
+            service.retire_binding();
+        }
+    }
+}
+
 /// Socket bind selection for [`Ssu2RuntimeService::start`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ssu2SocketConfig {
@@ -2363,6 +2444,45 @@ impl fmt::Debug for Ssu2ServiceHandle {
 }
 
 impl Ssu2ServiceHandle {
+    /// The noncloneable bound owner may replace an already-admitted static-only
+    /// composition with a signed successor that only suppresses its SSU2 host.
+    /// The current static NTCP2 record remains pinned. This is not a withdrawal,
+    /// new reachability grant, or independently sufficient NTCP2 readiness proof.
+    /// Caller supplies independently owned identity/key material and the exact
+    /// previous committed bytes and generation.
+    pub fn suppress_ssu2_host_in_pinned_router_info(
+        &mut self,
+        encoded: Vec<u8>,
+        wall_now_ms: u64,
+        expected_owner: Hash,
+        own_ntcp2_static: &X25519PrivateKey,
+        expected_generation: u64,
+        expected_previous: &[u8],
+    ) -> Result<(), Ssu2PublicationUnavailable> {
+        if self.service.shared.shutdown.is_cancelled() {
+            return Err(Ssu2PublicationUnavailable::Closed);
+        }
+        if self.inbound.is_closed() || (self.local_v4.is_none() && self.local_v6.is_none()) {
+            return Err(Ssu2PublicationUnavailable::NoBoundSocket);
+        }
+        // The current seam can prove only one bound family's live handoff.
+        if self.local_v4.is_some() && self.local_v6.is_some() {
+            return Err(Ssu2PublicationUnavailable::InvalidPublication);
+        }
+        self.service.install_local_router_info_inner(
+            encoded,
+            wall_now_ms,
+            LocalNtcp2Install::SuppressSsu2Host {
+                expected_owner,
+                expected_static: own_ntcp2_static.public_bytes(),
+                expected_generation,
+                expected_previous,
+                owned_v4: self.local_v4,
+                owned_v6: self.local_v6,
+            },
+        )
+    }
+
     /// Returns the owning service for dial/send/close/snapshot calls.
     pub const fn service(&self) -> &Ssu2RuntimeService {
         &self.service
@@ -2413,12 +2533,12 @@ impl Ssu2ServiceHandle {
         self.target.try_recv().ok()
     }
 
-    /// Returns the bound IPv4 socket address, if any.
+    /// Returns the IPv4 bind snapshot captured on start, not a liveness grant.
     pub const fn local_v4(&self) -> Option<SocketAddr> {
         self.local_v4
     }
 
-    /// Returns the bound IPv6 socket address, if any.
+    /// Returns the IPv6 bind snapshot captured on start, not a liveness grant.
     pub const fn local_v6(&self) -> Option<SocketAddr> {
         self.local_v6
     }
@@ -2631,8 +2751,17 @@ impl Ssu2RuntimeService {
                 local_peer: PeerId::from_hash(identity.router_hash),
                 local_static: identity.static_secret_bytes,
                 local_intro: identity.intro_key,
-                local_router_info: Mutex::new(identity.router_info),
+                local_router_info: Mutex::new(InstalledLocalRouterInfo {
+                    encoded: Some(identity.router_info),
+                    pinned_unpublished_ntcp2: false,
+                    bound_owner_ready: false,
+                }),
                 local_router_info_generation: AtomicU64::new(0),
+                committed_router_info: watch::channel(Ssu2CommittedRouterInfo {
+                    generation: 0,
+                    encoded: None,
+                })
+                .0,
                 local_mtu,
                 controlled_mtu,
                 manager,
@@ -2673,6 +2802,7 @@ impl Ssu2RuntimeService {
                 peer_relay,
                 notify: Notify::new(),
                 shutdown: CancellationToken::new(),
+                start_claimed: AtomicBool::new(false),
                 started_at: tokio::time::Instant::now(),
                 faults: Mutex::new(None),
                 sockets: Mutex::new(ServiceSockets::default()),
@@ -2812,7 +2942,9 @@ impl Ssu2RuntimeService {
     }
 
     /// Binds the configured sockets and starts one supervised loop
-    /// task per bound family under the caller-owned scope.
+    /// task per bound family under the caller-owned scope. One valid
+    /// start attempt consumes this instance; retry or restart requires fresh
+    /// construction and the previous owner's scope to be joined.
     pub async fn start(
         &self,
         scope: &ChildScope,
@@ -2831,9 +2963,19 @@ impl Ssu2RuntimeService {
         {
             return Err(Ssu2BindError::Bind);
         }
-        // Record the requested families before binding, so a partial or failed
-        // bind still reports which families the composition asked for.
-        if let Ok(mut guard) = self.shared.sockets.lock() {
+        if self.shared.shutdown.is_cancelled()
+            || self.shared.start_claimed.swap(true, Ordering::AcqRel)
+        {
+            return Err(Ssu2BindError::State);
+        }
+        let start_guard = Ssu2BindingGuard(Some(self.clone()));
+        // Keep the configured-vs-bound distinction even on bind failure.
+        {
+            let mut guard = self
+                .shared
+                .sockets
+                .lock()
+                .map_err(|_| Ssu2BindError::State)?;
             guard.requested_v4 = sockets.ipv4.is_some();
             guard.requested_v6 = sockets.ipv6.is_some();
         }
@@ -2872,6 +3014,9 @@ impl Ssu2RuntimeService {
                 .sockets
                 .lock()
                 .map_err(|_| Ssu2BindError::State)?;
+            if self.shared.shutdown.is_cancelled() {
+                return Err(Ssu2BindError::State);
+            }
             if bound_v4.is_some() {
                 guard.v4 = bound_v4
                     .as_ref()
@@ -2901,8 +3046,10 @@ impl Ssu2RuntimeService {
             let relay_tx = relay_tx.clone();
             let requester_tx = requester_tx.clone();
             let target_tx = target_tx.clone();
+            let binding_guard = Ssu2BindingGuard(Some(self.clone()));
             scope
                 .spawn(move |child| async move {
+                    let _binding_guard = binding_guard;
                     service
                         .run_loop(
                             child,
@@ -2921,8 +3068,10 @@ impl Ssu2RuntimeService {
             let service = self.clone();
             let requester_tx = requester_tx.clone();
             let target_tx = target_tx.clone();
+            let binding_guard = Ssu2BindingGuard(Some(self.clone()));
             scope
                 .spawn(move |child| async move {
+                    let _binding_guard = binding_guard;
                     service
                         .run_loop(
                             child,
@@ -2937,6 +3086,9 @@ impl Ssu2RuntimeService {
                 })
                 .map_err(|_| Ssu2BindError::Scope)?;
         }
+        if self.shared.shutdown.is_cancelled() {
+            return Err(Ssu2BindError::State);
+        }
         // The original senders are held by the loop tasks; dropping the
         // local clone here would close the channel only after loops exit.
         if let Some(observer) = &self.shared.qualification_observer {
@@ -2950,6 +3102,18 @@ impl Ssu2RuntimeService {
         // succeeds. The recorder lives in the runtime because the runtime owns
         // both the tracker and the sockets.
         self.note_bound_endpoints_as_explicit_bind();
+        {
+            let mut current = self
+                .shared
+                .local_router_info
+                .lock()
+                .map_err(|_| Ssu2BindError::State)?;
+            if self.shared.shutdown.is_cancelled() || current.encoded.is_none() {
+                return Err(Ssu2BindError::State);
+            }
+            current.bound_owner_ready = true;
+        }
+        start_guard.disarm();
         Ok(Ssu2ServiceHandle {
             service: self.clone(),
             inbound: inbound_rx,
@@ -2970,10 +3134,34 @@ impl Ssu2RuntimeService {
                 crate::ssu2_qualification_observer::Ssu2QualificationEventKind::RouterShutdown,
             );
         }
+        self.retire_binding();
+    }
+
+    fn retire_binding(&self) {
         let _ = self
             .shared
             .shutdown
             .cancel(CancellationReason::OperatorRequest);
+        if let Ok(mut current) = self.shared.local_router_info.lock() {
+            current.bound_owner_ready = false;
+            if current.encoded.take().is_some() {
+                let _ = self.shared.local_router_info_generation.fetch_update(
+                    Ordering::Relaxed,
+                    Ordering::Relaxed,
+                    |generation| generation.checked_add(1),
+                );
+                self.shared
+                    .committed_router_info
+                    .send_replace(Ssu2CommittedRouterInfo {
+                        generation: self.local_router_info_generation(),
+                        encoded: None,
+                    });
+            }
+        }
+        if let Ok(mut sockets) = self.shared.sockets.lock() {
+            sockets.v4 = None;
+            sockets.v6 = None;
+        }
         self.shared.notify.notify_waiters();
     }
 
@@ -3029,16 +3217,25 @@ impl Ssu2RuntimeService {
             state.reachability.poll_expiry(now);
             state.reachability.snapshot(now)
         };
+        let closed = self.shared.shutdown.is_cancelled();
         Some(Ssu2NetworkCondition {
             v4: FamilyNetworkCondition {
                 configured: requested_v4,
-                bound: bound_v4,
-                reachability: effective_reachability(Some(&snapshot), AddressFamily::Ipv4, now),
+                bound: bound_v4 && !closed,
+                reachability: if closed {
+                    ReachabilityState::Unknown
+                } else {
+                    effective_reachability(Some(&snapshot), AddressFamily::Ipv4, now)
+                },
             },
             v6: FamilyNetworkCondition {
                 configured: requested_v6,
-                bound: bound_v6,
-                reachability: effective_reachability(Some(&snapshot), AddressFamily::Ipv6, now),
+                bound: bound_v6 && !closed,
+                reachability: if closed {
+                    ReachabilityState::Unknown
+                } else {
+                    effective_reachability(Some(&snapshot), AddressFamily::Ipv6, now)
+                },
             },
         })
     }
@@ -5525,18 +5722,25 @@ impl Ssu2RuntimeService {
         }
     }
 
+    /// Read-only subscription to the bound owner's committed RouterInfo generation.
+    /// Construction/startup diagnostic bytes are never published on this watch.
+    pub fn committed_router_info(&self) -> watch::Receiver<Ssu2CommittedRouterInfo> {
+        self.shared.committed_router_info.subscribe()
+    }
+
     /// Returns the currently installed local RouterInfo bytes, if readable.
     ///
     /// Diagnostics and controlled-activation rollback use only: the bytes
     /// are public material (the same bytes future handshakes emit), never
-    /// key material. Returns `None` only when the installation lock is
-    /// unavailable.
+    /// key material. Returns `None` after owner retirement or when the
+    /// installation lock is unavailable. Before the first start, this is the
+    /// constructor's diagnostic record, not proof of a bound owner.
     pub fn installed_local_router_info(&self) -> Option<Vec<u8>> {
-        self.shared
-            .local_router_info
-            .lock()
-            .map(|installed| installed.clone())
-            .ok()
+        let current = self.shared.local_router_info.lock().ok()?;
+        if self.shared.shutdown.is_cancelled() {
+            return None;
+        }
+        current.encoded.clone()
     }
 
     /// Atomically installs a locally signed RouterInfo for future SessionConfirmed handshakes.
@@ -5614,7 +5818,9 @@ impl Ssu2RuntimeService {
     /// from the candidate. A stale generation cannot replace the record.
     ///
     /// This is a separate install authority; it confers no listener, dial,
-    /// publication, or reachability grant.
+    /// publication, or reachability grant. Ordinary installation cannot
+    /// replace the pinned composition; an owner-authorized withdrawal or
+    /// change of composition needs a distinct transition.
     pub fn install_unpublished_ntcp2_router_info(
         &self,
         encoded: Vec<u8>,
@@ -5638,7 +5844,7 @@ impl Ssu2RuntimeService {
         &self,
         encoded: Vec<u8>,
         wall_now_ms: u64,
-        ntcp2_install: LocalNtcp2Install,
+        ntcp2_install: LocalNtcp2Install<'_>,
     ) -> Result<(), Ssu2PublicationUnavailable> {
         if self.shared.shutdown.is_cancelled() {
             return Err(Ssu2PublicationUnavailable::Closed);
@@ -5665,7 +5871,9 @@ impl Ssu2RuntimeService {
             .local_router_info
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?
-            .clone();
+            .encoded
+            .clone()
+            .ok_or(Ssu2PublicationUnavailable::Closed)?;
         let current = RouterInfo::decode(
             &current_bytes,
             constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
@@ -5757,6 +5965,28 @@ impl Ssu2RuntimeService {
                     && ntcp2_addresses.len() == 1
                     && static_only_ntcp2_matches(ntcp2_addresses[0], &expected_static)
             }
+            LocalNtcp2Install::SuppressSsu2Host {
+                expected_owner,
+                expected_static,
+                expected_generation,
+                expected_previous,
+                ..
+            } => {
+                expected_owner == self.shared.local_peer.hash()
+                    && current_bytes == expected_previous
+                    && self.local_router_info_generation() == expected_generation
+                    && info.published().as_millis() >= current.published().as_millis()
+                    && current.addresses().len() == 2
+                    && info.addresses().len() == 2
+                    && static_only_ntcp2_matches(&current.addresses()[1], &expected_static)
+                    && info.addresses()[1] == current.addresses()[1]
+                    && static_only_ssu2_host_suppression(
+                        &current.addresses()[0],
+                        &info.addresses()[0],
+                    )
+                    && info.options() == current.options()
+                    && info.peers() == current.peers()
+            }
         };
         if info.options().get("netId") != current.options().get("netId")
             || ssu2_count > 1
@@ -5781,6 +6011,18 @@ impl Ssu2RuntimeService {
             .sockets
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
+        let owned_host_suppression =
+            if let LocalNtcp2Install::SuppressSsu2Host {
+                owned_v4, owned_v6, ..
+            } = ntcp2_install
+            {
+                if (owned_v4, owned_v6) != (sockets.v4, sockets.v6) {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+                true
+            } else {
+                false
+            };
         let expected_static = X25519PrivateKey::from_bytes(self.shared.local_static).public_bytes();
         // Every SSU2 address the record carries must name the
         // router's own bound endpoint with the router's own static and
@@ -5910,7 +6152,9 @@ impl Ssu2RuntimeService {
                 break;
             }
         }
-        drop(sockets);
+        // Only the new owner transition keeps the bound socket facts stable
+        // until commit. Legacy installs retain their existing lock lifetime.
+        let _owned_socket_guard = owned_host_suppression.then_some(sockets);
         if let Some(reason) = refusal {
             match reason {
                 Ssu2PublicationUnavailable::StalePeerTestCapability => {
@@ -5934,20 +6178,60 @@ impl Ssu2RuntimeService {
             .local_router_info
             .lock()
             .map_err(|_| Ssu2PublicationUnavailable::StateUnavailable)?;
-        if let LocalNtcp2Install::Unpublished {
-            expected_generation,
-            ..
-        } = ntcp2_install
-            && (self.local_router_info_generation() != expected_generation
-                || *current != current_bytes
-                || expected_generation == u64::MAX)
-        {
+        if self.shared.shutdown.is_cancelled() || current.encoded.is_none() {
+            return Err(Ssu2PublicationUnavailable::Closed);
+        }
+        if self.local_router_info_generation() == u64::MAX {
             return Err(Ssu2PublicationUnavailable::InvalidPublication);
         }
-        *current = encoded;
-        self.shared
+        match ntcp2_install {
+            LocalNtcp2Install::Unpublished {
+                expected_generation,
+                ..
+            } => {
+                if self.local_router_info_generation() != expected_generation
+                    || current.encoded.as_deref() != Some(current_bytes.as_slice())
+                {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+                current.pinned_unpublished_ntcp2 = true;
+            }
+            LocalNtcp2Install::SuppressSsu2Host {
+                expected_generation,
+                expected_previous,
+                ..
+            } => {
+                if !current.pinned_unpublished_ntcp2
+                    || self.local_router_info_generation() != expected_generation
+                    || current.encoded.as_deref() != Some(current_bytes.as_slice())
+                    || current.encoded.as_deref() != Some(expected_previous)
+                {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+            }
+            LocalNtcp2Install::Absent | LocalNtcp2Install::Bound(_) => {
+                if current.pinned_unpublished_ntcp2 {
+                    return Err(Ssu2PublicationUnavailable::InvalidPublication);
+                }
+            }
+        }
+        current.encoded = Some(encoded);
+        let generation = self
+            .shared
             .local_router_info_generation
-            .fetch_add(1, Ordering::Relaxed);
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        if current.bound_owner_ready {
+            self.shared
+                .committed_router_info
+                .send_replace(Ssu2CommittedRouterInfo {
+                    generation,
+                    encoded: current
+                        .encoded
+                        .as_ref()
+                        .map(|bytes| Arc::new(bytes.clone())),
+                });
+        }
         Ok(())
     }
 }
@@ -7976,9 +8260,8 @@ impl Ssu2RuntimeService {
         } else {
             Vec::new()
         };
-        let router_info = match self.shared.local_router_info.lock() {
-            Ok(bytes) => bytes.clone(),
-            Err(_) => return false,
+        let Some(router_info) = self.installed_local_router_info() else {
+            return false;
         };
         let confirmed_params = ConfirmedParams {
             router_info,
@@ -12630,13 +12913,14 @@ mod tests {
             .install_local_router_info(replacement.clone(), path_wall_secs() * 1000)
             .expect("install matching local identity and SSU2 binding");
         assert_eq!(
-            *fixture
+            fixture
                 .service
                 .shared
                 .local_router_info
                 .lock()
-                .expect("local RouterInfo"),
-            replacement
+                .expect("local RouterInfo")
+                .encoded,
+            Some(replacement)
         );
         shutdown_path_fixture(fixture).await;
     }
@@ -13096,13 +13380,14 @@ mod tests {
             .expect("second install");
         assert_eq!(fixture.service.local_router_info_generation(), 2);
         assert_eq!(
-            *fixture
+            fixture
                 .service
                 .shared
                 .local_router_info
                 .lock()
-                .expect("local RouterInfo"),
-            second
+                .expect("local RouterInfo")
+                .encoded,
+            Some(second)
         );
         shutdown_path_fixture(fixture).await;
     }
@@ -13164,28 +13449,48 @@ mod tests {
     #[tokio::test]
     async fn network_condition_reports_configured_and_bound_per_family() {
         let keys = make_path_keys();
-        let service = Ssu2RuntimeService::new(
-            Ssu2RuntimeConfig::default(),
-            Ssu2IdentityMaterial {
-                router_hash: keys.hash,
-                static_secret_bytes: keys.static_bytes,
-                intro_key: keys.intro,
-                router_info: keys.router_info.clone(),
-            },
-        )
-        .expect("valid runtime");
-        let token = CancellationToken::new();
-        let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
-        let handle = service
-            .start(
-                &scope,
-                Ssu2SocketConfig {
-                    ipv4: Some("127.0.0.1:0".parse().expect("loopback")),
-                    ipv6: None,
+        let construct = || {
+            Ssu2RuntimeService::new(
+                Ssu2RuntimeConfig::default(),
+                Ssu2IdentityMaterial {
+                    router_hash: keys.hash,
+                    static_secret_bytes: keys.static_bytes,
+                    intro_key: keys.intro,
+                    router_info: keys.router_info.clone(),
                 },
             )
-            .await
-            .expect("bind");
+            .expect("valid runtime")
+        };
+        let service = construct();
+        let mut committed = service.committed_router_info();
+        assert_eq!(committed.borrow().generation, 0);
+        assert!(committed.borrow().encoded.is_none());
+        assert_eq!(
+            service.installed_local_router_info(),
+            Some(keys.router_info.clone())
+        );
+        assert_eq!(service.local_router_info_generation(), 0);
+        let token = CancellationToken::new();
+        let scope = ChildScope::for_test(&token, ChildFailurePolicy::FailParent);
+        let requested = Ssu2SocketConfig {
+            ipv4: Some("127.0.0.1:0".parse().expect("loopback")),
+            ipv6: None,
+        };
+        let duplicate = service.clone();
+        let (one, two) = tokio::join!(
+            service.start(&scope, requested),
+            duplicate.start(&scope, requested)
+        );
+        let handle = match (one, two) {
+            (Ok(handle), Err(Ssu2BindError::State)) | (Err(Ssu2BindError::State), Ok(handle)) => {
+                handle
+            }
+            other => panic!("one binding owner required: {other:?}"),
+        };
+        assert!(
+            committed.borrow().encoded.is_none(),
+            "bound diagnostic bytes are not a commit"
+        );
         let condition = service.network_condition().expect("state is readable");
 
         assert!(condition.v4.configured, "IPv4 was requested");
@@ -13228,10 +13533,90 @@ mod tests {
             "an unclassified family yields the inert condition"
         );
 
+        let bound = handle.local_v4().expect("real bind");
+        let now_ms = path_wall_secs() * 1000;
+        let signed = sign_bound_router_info(
+            &keys.bundle,
+            &keys.static_public,
+            &keys.intro,
+            bound,
+            now_ms,
+        );
+        service
+            .install_local_router_info(signed.clone(), now_ms)
+            .unwrap();
+        assert_eq!(service.installed_local_router_info(), Some(signed.clone()));
+        assert_eq!(service.local_router_info_generation(), 1);
+        assert!(committed.has_changed().unwrap());
+        assert_eq!(committed.borrow_and_update().generation, 1);
+        assert_eq!(committed.borrow().encoded.as_deref(), Some(&signed));
+
+        // An occupied real port must retire the failed instance, not the
+        // existing owner of that socket.
+        let fixed = Ssu2SocketConfig {
+            ipv4: Some(bound),
+            ipv6: None,
+        };
+        let failed = construct();
+        assert!(matches!(
+            failed.start(&scope, fixed).await,
+            Err(Ssu2BindError::Bind)
+        ));
+        assert_eq!(failed.installed_local_router_info(), None);
+        assert_eq!(failed.local_router_info_generation(), 1);
+        assert!(matches!(
+            failed.start(&scope, requested).await,
+            Err(Ssu2BindError::State)
+        ));
+        assert_eq!(service.installed_local_router_info(), Some(signed.clone()));
+
+        // Actual child cancellation/join, without calling service.shutdown(),
+        // invalidates the old record and prevents late installs/restarts.
+        let report = scope.shutdown().await;
+        assert_eq!(report.joined(), 1, "one loop task joined");
+        assert_eq!(service.installed_local_router_info(), None);
+        assert_eq!(service.local_router_info_generation(), 2);
+        assert!(committed.has_changed().unwrap());
+        assert_eq!(committed.borrow_and_update().generation, 2);
+        assert!(committed.borrow().encoded.is_none());
+        assert_eq!(service.local_bound_endpoint(), None);
+        let retired = service.network_condition().unwrap();
+        assert!(retired.v4.configured && !retired.v4.bound);
+        assert_eq!(retired.v4.reachability, ReachabilityState::Unknown);
+        assert_eq!(
+            service.install_local_router_info(signed.clone(), now_ms),
+            Err(Ssu2PublicationUnavailable::Closed)
+        );
+
+        let next_token = CancellationToken::new();
+        let next_scope = ChildScope::for_test(&next_token, ChildFailurePolicy::FailParent);
+        assert!(matches!(
+            service.start(&next_scope, fixed).await,
+            Err(Ssu2BindError::State)
+        ));
+        let fresh = construct();
+        let fresh_handle = fresh
+            .start(&next_scope, fixed)
+            .await
+            .expect("new instance, same real socket port");
+        assert_eq!(fresh_handle.local_v4(), Some(bound));
+        fresh
+            .install_local_router_info(signed.clone(), now_ms)
+            .unwrap();
         drop(handle);
         service.shutdown();
-        let report = scope.shutdown().await;
-        assert!(report.joined() >= 1, "loop task joined");
+        assert_eq!(
+            service.local_router_info_generation(),
+            2,
+            "retirement is idempotent"
+        );
+        assert_eq!(fresh.installed_local_router_info(), Some(signed));
+        assert_eq!(fresh.local_router_info_generation(), 1);
+        assert_eq!(fresh_handle.local_v4(), Some(bound));
+        fresh.shutdown();
+        assert_eq!(fresh.installed_local_router_info(), None);
+        assert_eq!(fresh.local_router_info_generation(), 2);
+        assert_eq!(next_scope.shutdown().await.joined(), 1);
     }
 
     /// An unstarted service reports neither family as configured,

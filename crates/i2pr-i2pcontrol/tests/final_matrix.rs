@@ -22,7 +22,7 @@ fn plan295_final_public_contract_census() {
     assert_eq!(METHODS.len(), 5);
 
     // RouterInfo selectors: 30 frozen keys with the final source
-    // census 27 available + 1 publish-gated (router.hash)
+    // census 25 available + 3 publish-gated (router.hash, known and active peer owners)
     // + 1 unavailable (router news, refused by the news conflict rules)
     // + 1 permitted-neutral (clock skew, justified).
     assert_eq!(ROUTER_INFO_SELECTORS.len(), 30);
@@ -39,7 +39,7 @@ fn plan295_final_public_contract_census() {
             SourceAvailability::PermittedNeutral { .. } => neutral += 1,
         }
     }
-    assert_eq!((available, gated, unavailable, neutral), (27, 1, 1, 1));
+    assert_eq!((available, gated, unavailable, neutral), (25, 3, 1, 1));
     assert_eq!(SOURCE_MATRIX_NEUTRAL_COUNT, 1);
 
     // ClientServicesInfo: 6 frozen keys, every row answerable.

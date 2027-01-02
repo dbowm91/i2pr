@@ -258,6 +258,7 @@ fn wall_clock_ms() -> u64 {
 pub(crate) async fn run_router_info_publication_task(
     task: RouterInfoPublicationTask,
     cancellation: i2pr_runtime::CancellationToken,
+    initiator_pin: Option<Arc<crate::ntcp2_initiator::InitiatorPin>>,
 ) -> Result<(), i2pr_runtime::ChildTaskFailure> {
     let RouterInfoPublicationTask {
         mut publication_owner,
@@ -426,13 +427,17 @@ pub(crate) async fn run_router_info_publication_task(
                         (None, Some(endpoint)) => (Some(endpoint), publication_ntcp2_scope),
                         (None, None) => (None, ntcp2_scope),
                     };
-                    let mut local_record = crate::router_i2np::refresh_local_router_info_record(
-                        &bundle,
-                        &handle,
-                        now_ms,
-                        redate_endpoint,
-                        redate_scope,
-                    );
+                    let mut local_record = if let Some(pin) = initiator_pin.as_ref() {
+                        pin.redate(handle.service(), &bundle, now_ms)
+                    } else {
+                        crate::router_i2np::refresh_local_router_info_record(
+                            &bundle,
+                            &handle,
+                            now_ms,
+                            redate_endpoint,
+                            redate_scope,
+                        )
+                    };
                     if let Some(encoded) = local_record.as_deref()
                         && let Ok(info_b64) = i2pr_netdb::encode_router_info(encoded)
                     {
@@ -760,7 +765,7 @@ mod tests {
         };
         let cancellation = i2pr_runtime::CancellationToken::new();
         let task_token = cancellation.clone();
-        let join = tokio::spawn(run_router_info_publication_task(task, task_token));
+        let join = tokio::spawn(run_router_info_publication_task(task, task_token, None));
         tokio::time::sleep(Duration::from_millis(1)).await;
         assert_eq!(
             installed_has_public_ntcp2(&observed_service),

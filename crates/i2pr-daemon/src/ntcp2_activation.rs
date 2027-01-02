@@ -49,6 +49,8 @@ pub enum Ntcp2ActivationRefusal {
     /// The public-bind authority was set with a bind address the
     /// authority does not admit.
     NonOperatorBind,
+    /// A listener-free profile cannot authorize a listener or an advertised endpoint.
+    InitiatorOnlyListener,
 }
 
 impl Ntcp2ActivationRefusal {
@@ -70,6 +72,7 @@ impl Ntcp2ActivationRefusal {
             Self::NonOperatorBind => {
                 "public_bind requires a non-loopback unicast bind address literal"
             }
+            Self::InitiatorOnlyListener => "initiator_only cannot bind or publish a TCP listener",
         }
     }
 }
@@ -85,15 +88,32 @@ pub fn ntcp2_activation_scope(
     if !config.enabled {
         return Err(Ntcp2ActivationRefusal::Disabled);
     }
-    // The operator keys widen the controlled profile only. A
+    // The operator keys do not widen private-LAN qualification. A
     // configuration constructed directly cannot use them to widen the
     // private-LAN profile, which keeps its RFC1918 admission unchanged.
     if (config.public_bind || config.public_dial)
-        && config.qualification_profile != Ntcp2QualificationProfile::ControlledLoopback
+        && !matches!(
+            config.qualification_profile,
+            Ntcp2QualificationProfile::ControlledLoopback
+                | Ntcp2QualificationProfile::InitiatorOnly
+        )
     {
         return Err(Ntcp2ActivationRefusal::OperatorScopeRequiresControlledProfile);
     }
     let scope = match config.qualification_profile {
+        Ntcp2QualificationProfile::InitiatorOnly => {
+            if config.public_bind
+                || config.listen_port != 0
+                || config.bind_address != IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+            {
+                return Err(Ntcp2ActivationRefusal::InitiatorOnlyListener);
+            }
+            return Ok(if config.public_dial {
+                Ntcp2DialScope::Public
+            } else {
+                Ntcp2DialScope::Loopback
+            });
+        }
         Ntcp2QualificationProfile::Disabled => {
             return Err(Ntcp2ActivationRefusal::NoExplicitProfile);
         }
@@ -122,6 +142,19 @@ pub fn ntcp2_activation_scope(
         return Err(Ntcp2ActivationRefusal::PrivilegedPort);
     }
     Ok(scope)
+}
+
+/// Publication policy is independent of the bind/dial scope. An initiator-only
+/// owner cannot authorize an endpoint it never occupies.
+pub(crate) fn validate_ntcp2_publication_profile(
+    config: &Ntcp2Config,
+) -> Result<(), Ntcp2ActivationRefusal> {
+    if config.qualification_profile == Ntcp2QualificationProfile::InitiatorOnly
+        && config.publish_bound_address
+    {
+        return Err(Ntcp2ActivationRefusal::InitiatorOnlyListener);
+    }
+    Ok(())
 }
 
 /// Whether one literal may be occupied under the operator public-bind

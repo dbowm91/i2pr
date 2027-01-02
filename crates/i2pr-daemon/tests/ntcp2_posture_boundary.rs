@@ -555,10 +555,11 @@ fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<Strin
         &sources.floodfill,
     ]
     .iter()
-    .any(|source| code_view(source).contains("install_unpublished_ntcp2_router_info"))
+    .any(|source| activates_static_only_install(&code_view(source)))
     {
         return Some(
-            "the unactivated static-only install authority must have no daemon owner".to_owned(),
+            "the static-only install authority must stay within its dedicated initiator owner"
+                .to_owned(),
         );
     }
     // The controlled dual-transport record is a local publication: it enters
@@ -807,17 +808,27 @@ fn the_probe_fires_when_the_plain_install_admits_an_ntcp2_address() {
     );
 }
 
-#[test]
-fn the_probe_fires_when_the_unactivated_owner_gains_a_daemon_caller() {
-    let mut sources = Sources::from_tree();
-    sources.composition.push_str(
-        "\nfn accidental_activation() { owner.install_unpublished_ntcp2_router_info(); }\n",
-    );
-    assert!(rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some());
+fn activates_static_only_install(source: &str) -> bool {
+    source.contains("install_unpublished_ntcp2_router_info")
+        || source.contains("suppress_ssu2_host_in_pinned_router_info")
 }
 
 #[test]
-fn no_daemon_source_activates_static_only_install_authority() {
+fn the_probe_fires_when_static_only_install_gains_an_unscoped_daemon_caller() {
+    for method in [
+        "install_unpublished_ntcp2_router_info",
+        "suppress_ssu2_host_in_pinned_router_info",
+    ] {
+        let mut sources = Sources::from_tree();
+        sources.composition.push_str(&format!(
+            "\nfn accidental_activation() {{ owner.{method}(); }}\n",
+        ));
+        assert!(rule_an_ntcp2_address_never_reaches_a_peer(&sources).is_some());
+    }
+}
+
+#[test]
+fn static_only_install_authority_stays_in_the_explicit_initiator_owner() {
     fn scan(path: &Path) {
         for file in fs::read_dir(path).expect("daemon source directory") {
             let file = file.expect("source entry");
@@ -826,11 +837,35 @@ fn no_daemon_source_activates_static_only_install_authority() {
                 scan(&path);
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let source = fs::read_to_string(&path).expect("source file");
-                assert!(
-                    !code_view(&source).contains("install_unpublished_ntcp2_router_info"),
-                    "unactivated authority unexpectedly used in {}",
-                    path.display()
-                );
+                let code = code_view(&source);
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == "ntcp2_initiator.rs")
+                {
+                    assert_eq!(
+                        code.matches("install_unpublished_ntcp2_router_info")
+                            .count(),
+                        1
+                    );
+                    assert!(!code.contains("suppress_ssu2_host_in_pinned_router_info"));
+                    let install =
+                        item_body(&code, "fn install(").expect("dedicated install authority");
+                    assert!(install.contains("self.offer.lifetime.is_cancelled()"));
+                    assert!(install.contains("service.install_unpublished_ntcp2_router_info("));
+                    let bind =
+                        item_body(&code, "pub(crate) fn bind(").expect("bound owner composition");
+                    assert!(bind.contains("service.committed_router_info()"));
+                    assert!(bind.contains(
+                        "material.transport().key().public_bytes() != offer.static_public"
+                    ));
+                    assert!(bind.contains("Ntcp2TransportIdentityStore::in_data_dir"));
+                } else {
+                    assert!(
+                        !activates_static_only_install(&code),
+                        "static-only authority unexpectedly used in {}",
+                        path.display()
+                    );
+                }
             }
         }
     }
