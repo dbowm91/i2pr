@@ -222,6 +222,15 @@ fn controlled_ntcp2_client_session(
     endpoint: SocketAddr,
     network_id: u8,
 ) -> Result<(), String> {
+    controlled_ntcp2_client_session_with(router, endpoint, network_id, || Ok(()))
+}
+
+fn controlled_ntcp2_client_session_with(
+    router: &Router,
+    endpoint: SocketAddr,
+    network_id: u8,
+    while_authenticated: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let bundle = IdentityStore::in_data_dir(&router.data_dir)
         .load()
         .map_err(|_| "router identity unavailable".to_owned())?;
@@ -367,6 +376,7 @@ fn controlled_ntcp2_client_session(
         // required immediate response, so the bounded receive timeout is the
         // transport flush window for this black-box product-effect check.
         let _ = tokio::time::timeout(Duration::from_secs(1), link.recv(&cancellation)).await;
+        while_authenticated()?;
         link.close();
         Ok(())
     })
@@ -987,6 +997,65 @@ fn controlled_ntcp2_binds_loopback_and_reuses_identity_bound_keys_after_restart(
             "controlled authenticated DatabaseStore did not reach the daemon NetDB owner:\n{output}"
         );
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn ntcp2_only_live_session_retires_after_second_signal_without_ssu2() {
+    let address = reserve_loopback_port();
+    let router = Router::new(|data_dir| {
+        format!(
+            "{}\n[reseed]\nenabled = false\n[ssu2]\nenabled = false\n",
+            controlled_ntcp2_config(address.port(), data_dir)
+        )
+    });
+    router.generate_identity();
+    let key_path = router.data_dir.join("ntcp2.transport.identity");
+    let mut child = router.spawn();
+    let deadline = Instant::now() + READY_DEADLINE;
+    loop {
+        assert!(Instant::now() < deadline, "NTCP2 owner readiness deadline");
+        assert!(child.child.try_wait().unwrap().is_none());
+        if key_path.exists()
+            && let Ok(socket) = TcpStream::connect_timeout(&address, Duration::from_millis(100))
+        {
+            drop(socket);
+            break;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    controlled_ntcp2_client_session_with(&router, address, 2, || {
+        child.interrupt();
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(
+            child.child.try_wait().unwrap().is_none(),
+            "first signal must not treat live NTCP2 as zero"
+        );
+        assert!(
+            Command::new("kill")
+                .args(["-TERM", &child.child.id().to_string()])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            child
+                .wait_for_exit(SHUTDOWN_DEADLINE)
+                .is_some_and(|status| status.success())
+        );
+        Ok(())
+    })
+    .expect("actual NTCP2 authenticated connection through both signals");
+    let (status, output) = child.finish();
+    assert!(status.success());
+    assert!(output.contains("authenticated RouterInfo store applied"));
+    assert!(output.contains("graceful shutdown: existing connections"));
+    assert!(output.contains("hard shutdown requested"));
+    assert!(output.contains("router shutdown cleanly"));
+    assert!(
+        TcpListener::bind(address).is_ok(),
+        "no owned listener remains"
+    );
 }
 
 #[test]

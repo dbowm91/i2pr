@@ -916,8 +916,8 @@ pub(crate) async fn run_ssu2_central_pump(
             }
             _ = group_tick.tick() => {
                 clock_health.on_group_tick();
-                group_lifecycle.note_transport_sessions(
-                    owner.handle().service().snapshot().active_sessions,
+                group_lifecycle.note_ssu2_sessions(
+                    owner.handle().service().active_session_count(),
                 );
                 // The router's own peer test
                 // rides this tick, in **every** posture.

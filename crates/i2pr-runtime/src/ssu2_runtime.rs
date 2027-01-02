@@ -3240,6 +3240,15 @@ impl Ssu2RuntimeService {
         })
     }
 
+    /// Counts authenticated sessions for retirement; unavailable state is not empty.
+    pub fn active_session_count(&self) -> Option<usize> {
+        self.shared
+            .state
+            .lock()
+            .ok()
+            .map(|state| state.active.len())
+    }
+
     /// Returns privacy-safe aggregate counters plus table gauges.
     pub fn snapshot(&self) -> Ssu2Snapshot {
         let counters = &self.shared.counters;
@@ -12021,6 +12030,13 @@ mod tests {
         .expect("service");
         assert!(service.active_peer_hashes().is_empty());
         assert_eq!(service.snapshot().active_sessions, 0);
+        assert_eq!(service.active_session_count(), Some(0));
+        let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = service.shared.state.lock().unwrap();
+            panic!("synthetic SSU2 state poison");
+        }));
+        assert!(poisoned.is_err());
+        assert_eq!(service.active_session_count(), None);
     }
 
     #[test]

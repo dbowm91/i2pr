@@ -872,6 +872,9 @@ fn build_daemon_graph_inner(
     if !has_enabled_service_tunnels {
         service_lifecycle.set_status(crate::service_lifecycle::LifecycleStatus::NoGroups);
     }
+    if config.ssu2.enabled {
+        service_lifecycle.expect_ssu2_sessions();
+    }
     if has_enabled_service_tunnels && bootstrap.is_none() {
         return Err(DaemonError::RuntimeSupervisorFailed(
             "enabled service tunnels require the normal-daemon Destination-group provider, which is not active"
@@ -1155,6 +1158,13 @@ fn build_daemon_graph_inner(
     let ntcp2_delivery =
         crate::router_i2np::Ntcp2RouterDeliveryRegistry::with_lookup_owner(lookup_owner)
             .with_dial_admission(group_lifecycle.admit_new_sessions_flag());
+    if config.transport.ntcp2.enabled
+        && !service_lifecycle.attach_ntcp2_routes(ntcp2_delivery.clone())
+    {
+        return Err(DaemonError::RuntimeSupervisorFailed(
+            "NTCP2 retirement accounting owner was already attached".to_owned(),
+        ));
+    }
     let (router_ingress_tx, router_ingress_rx) =
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
@@ -4898,7 +4908,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                 let started = tokio::time::Instant::now();
                 tracing::info!(
                     allowance_secs = crate::service_lifecycle::SERVICE_RETIREMENT_TARGET.as_secs(),
-                    transport_sessions = service_lifecycle.transport_sessions(),
+                    transport_sessions = ?service_lifecycle.transport_sessions(),
                     "graceful shutdown: existing connections may close for up to 10 minutes; a second signal stops now"
                 );
                 let mut pace = tokio::time::interval(Duration::from_secs(1));
@@ -4920,7 +4930,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                         _ = pace.tick() => {
                             let elapsed = started.elapsed();
                             let sessions = service_lifecycle.transport_sessions();
-                            if sessions == 0 && !confirmed_empty && elapsed < Duration::from_secs(1)
+                            if sessions == Some(0) && !confirmed_empty && elapsed < Duration::from_secs(1)
                             {
                                 confirmed_empty = true;
                                 continue;
@@ -4930,13 +4940,13 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                                 sessions,
                                 elapsed,
                             ) {
-                                if sessions == 0 {
+                                if sessions == Some(0) {
                                     tracing::info!(
                                         "graceful shutdown: no transport sessions remain"
                                     );
                                 } else {
                                     tracing::info!(
-                                        transport_sessions = sessions,
+                                        transport_sessions = ?sessions,
                                         elapsed_secs = elapsed.as_secs(),
                                         "graceful shutdown allowance elapsed"
                                     );
