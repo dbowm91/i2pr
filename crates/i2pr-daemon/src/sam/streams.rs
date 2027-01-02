@@ -3065,6 +3065,172 @@ mod router_network_bridge_tests {
     }
 
     #[test]
+    fn established_stream_requires_bound_ecies_peer_and_peer_stream_id() {
+        let (mut bridge, local, peer_a, now_s, now_ms, mut rng) = dispatch_report_test_bridge();
+        let peer_b = DestinationIdentity::generate(&mut rng).unwrap();
+        bridge.receiver_streaming_mut().listen(0).unwrap();
+        let local_ref = plan486_remote(&local);
+        let a_ref = plan486_remote(&peer_a);
+        let local_ls2 = bridge
+            .router_network
+            .as_ref()
+            .unwrap()
+            .validated_lease_set2
+            .as_ref()
+            .unwrap()
+            .clone();
+        let deliver = |bridge: &mut SamDestinationBridge,
+                       peer: &DestinationIdentity,
+                       request: &TransportSendRequest,
+                       rng: &mut ChaCha8Rng| {
+            let source = InboundLeaseSource::from_parts(
+                TunnelSlot::from_raw(2),
+                Hash::from_bytes([0xE2; 32]),
+                0x3002,
+                u64::from(now_s) + 600,
+                u64::from(now_s) + 540,
+            );
+            let ls2 = build_signed_lease_set2(peer, &[source], now_s).unwrap();
+            let mut routing = DestinationRouting::new(DestinationRoutingConfig::balanced());
+            routing
+                .install_remote_lease_set2(local_ls2.clone())
+                .unwrap();
+            let mut session = EciesSessionManager::new(EciesSessionConfig::balanced());
+            let plan = StreamingDestinationAdapter::send(
+                request,
+                &routing,
+                &mut session,
+                &probe_outbound_role(0x6320, now_ms + 600_000),
+                peer.id(),
+                peer.static_secret_bytes(),
+                &ls2,
+                now_s,
+                now_ms,
+                rng,
+            )
+            .unwrap();
+            let report = bridge
+                .dispatch_router_garlic_to_canonical_streaming(
+                    &plan.garlic_i2np_bytes,
+                    now_s,
+                    now_ms,
+                    true,
+                    false,
+                )
+                .unwrap();
+            assert!(report.garlic_authenticated);
+            report
+        };
+        let mut a_stream = StreamingManager::new(StreamingConfig::balanced());
+        let ConnectOutcome::SynSent {
+            connection_id: a_id,
+            ..
+        } = a_stream
+            .connect(
+                &peer_a,
+                &local_ref,
+                0,
+                0,
+                DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                now_ms,
+                &mut rng,
+            )
+            .unwrap()
+        else {
+            panic!("SYN")
+        };
+        let syn = a_stream.drain_outbound().pop().unwrap();
+        assert_eq!(
+            deliver(&mut bridge, &peer_a, &syn, &mut rng).streaming_packets_accepted,
+            1
+        );
+        let local_id = bridge.receiver_streaming_mut().accept(0, now_ms).unwrap();
+        let synack = bridge
+            .receiver_streaming_mut()
+            .accept_inbound_syn(
+                &local,
+                &a_ref,
+                local_id,
+                0,
+                0,
+                DEFAULT_ADVERTISED_MAX_PAYLOAD,
+                now_ms,
+                &mut rng,
+            )
+            .unwrap();
+        let decoded = decode_client_payload(
+            &synack.application_payload,
+            i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+        )
+        .unwrap();
+        a_stream
+            .process_inbound_packet(
+                &decoded.payload,
+                &local_ref.destination_hash,
+                &peer_a,
+                decoded.source_port,
+                decoded.destination_port,
+                now_ms,
+            )
+            .unwrap();
+        let data = a_stream
+            .send_data(a_id, &peer_a, &local_ref, 0, 0, b"synthetic data", now_ms)
+            .unwrap();
+
+        let mut wrong_id = data.clone();
+        let mut envelope = decode_client_payload(
+            &data.application_payload,
+            i2pr_proto::streaming::MAX_CLIENT_PAYLOAD_BYTES,
+        )
+        .unwrap();
+        let peer_receive = peek_streaming_header(&envelope.payload)
+            .unwrap()
+            .receive_stream_id;
+        envelope.payload[4..8].copy_from_slice(&(peer_receive ^ 1).to_be_bytes());
+        wrong_id.application_payload =
+            i2pr_proto::streaming::encode_client_payload(&envelope).unwrap();
+        wrong_id.receive_stream_id = peer_receive ^ 1;
+
+        // Distinct bound ECIES peer with the same packet, then the correct
+        // bound peer with a different claimed receive identifier.
+        let before = bridge.receiver_streaming().data_packet_ingress();
+        let pending_ack = bridge.receiver_streaming().pending_ack_count();
+        let tracked = bridge.receiver_streaming().tracked_retransmit_count();
+        for (identity, packet) in [(&peer_b, &data), (peer_a.as_ref(), &wrong_id)] {
+            let report = deliver(&mut bridge, identity, packet, &mut rng);
+            assert_eq!(report.streaming_packets_accepted, 0);
+            assert_eq!(report.streaming_rejected, 1);
+            let receiver = bridge.receiver_streaming_mut();
+            assert_eq!(
+                receiver
+                    .data_packet_ingress()
+                    .delta_since(before)
+                    .data_arrived,
+                0
+            );
+            assert_eq!(receiver.pending_ack_count(), pending_ack);
+            assert_eq!(receiver.tracked_retransmit_count(), tracked);
+            assert!(receiver.drain_delivered_for(local_id).is_empty());
+        }
+        assert!(
+            bridge
+                .cached_router_remote_lease_set2(&peer_b.id().as_netdb_key())
+                .is_some()
+        );
+        assert_eq!(
+            deliver(&mut bridge, &peer_a, &data, &mut rng).streaming_packets_accepted,
+            1
+        );
+        assert_eq!(
+            bridge
+                .receiver_streaming_mut()
+                .drain_delivered_for(local_id)[0]
+                .bytes,
+            b"synthetic data"
+        );
+    }
+
+    #[test]
     fn router_inbound_dispatch_report_carries_authentication_failure_form() {
         let (mut bridge, local_identity, remote_identity, now_seconds, now_ms, mut rng) =
             dispatch_report_test_bridge();

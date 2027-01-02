@@ -222,6 +222,10 @@ pub enum StreamingManagerError {
     PortAlreadyInUse,
     #[error("streaming manager unknown connection")]
     UnknownConnection,
+    #[error("streaming packet authenticated peer differs from the connection owner")]
+    PeerDestinationMismatch,
+    #[error("streaming packet peer receive identifier is unbound or mismatched")]
+    PeerStreamIdMismatch,
     #[error("streaming manager invalid connection state")]
     InvalidConnectionState,
     #[error("no streaming listener matches destination port {destination_port}")]
@@ -1649,7 +1653,7 @@ impl StreamingManager {
         })
     }
 
-    #[allow(clippy::too_many_arguments, unused_variables)]
+    #[allow(clippy::too_many_arguments)]
     fn handle_data_packet(
         &mut self,
         packet: &StreamingPacket,
@@ -1672,12 +1676,19 @@ impl StreamingManager {
                 StreamingPacketError::ResetMissingSignature,
             ));
         }
-        let peer_signing_key = self
+        let connection = self
             .connections
             .get(&connection_id)
-            .ok_or(StreamingManagerError::UnknownConnection)?
-            .peer_signing_key()
-            .clone();
+            .ok_or(StreamingManagerError::UnknownConnection)?;
+        if connection.peer_destination_hash() != from_destination_hash {
+            return Err(StreamingManagerError::PeerDestinationMismatch);
+        }
+        if connection.remote_stream_id() == 0
+            || connection.remote_stream_id() != packet.receive_stream_id
+        {
+            return Err(StreamingManagerError::PeerStreamIdMismatch);
+        }
+        let peer_signing_key = connection.peer_signing_key().clone();
 
         // Verify any signed packet (CLOSE / RESET / signed data)
         // against the retained peer identity.
@@ -3085,6 +3096,21 @@ mod tests {
             panic!("expected outbound SYN");
         };
         manager.drain_outbound();
+        let tracked = manager.tracked_retransmit_count();
+        let early = raw_ack_only_packet(receive_stream_id, REMOTE_STREAM_ID);
+        assert!(matches!(
+            manager.process_inbound_packet(
+                &early,
+                &remote.destination_hash,
+                &local,
+                REMOTE_PORT,
+                LOCAL_PORT,
+                NOW_MS
+            ),
+            Err(super::StreamingManagerError::PeerStreamIdMismatch)
+        ));
+        assert_eq!(manager.tracked_retransmit_count(), tracked);
+        assert_eq!(manager.pending_ack_count(), 0);
 
         let connection = manager
             .get_connection_mut(connection_id)
@@ -3098,7 +3124,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -3120,7 +3146,7 @@ mod tests {
         let observation = manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4099,21 +4125,19 @@ mod tests {
 
     #[test]
     fn data_packet_ingress_counts_accepted_payload_on_established_connection() {
-        let (mut manager, local, _, receive_stream_id) = established_outbound(0x1352_0001);
+        let (mut manager, local, connection_id, receive_stream_id) =
+            established_outbound(0x1352_0001);
+        let peer_hash = *manager
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         assert_eq!(
             manager.data_packet_ingress(),
             DataPacketIngressAccounting::default()
         );
         let packet = raw_data_packet_with_payload(receive_stream_id, REMOTE_STREAM_ID, 1, 64);
         manager
-            .process_inbound_packet(
-                &packet,
-                &[0_u8; 32],
-                &local,
-                REMOTE_PORT,
-                LOCAL_PORT,
-                NOW_MS,
-            )
+            .process_inbound_packet(&packet, &peer_hash, &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
             .expect("data accepted");
         let accounting = manager.data_packet_ingress();
         assert_eq!(accounting.observed, 1);
@@ -4185,19 +4209,17 @@ mod tests {
 
     #[test]
     fn data_packet_buffered_out_of_order_admits_payload() {
-        let (mut manager, local, _, receive_stream_id) = established_outbound(0x1352_0004);
+        let (mut manager, local, connection_id, receive_stream_id) =
+            established_outbound(0x1352_0004);
+        let peer_hash = *manager
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         // Sequence 2 arrives with sequence 1 still missing: held in
         // the reorder buffer, not delivered, but its payload arrived.
         let packet = raw_data_packet_with_payload(receive_stream_id, REMOTE_STREAM_ID, 2, 32);
         manager
-            .process_inbound_packet(
-                &packet,
-                &[0_u8; 32],
-                &local,
-                REMOTE_PORT,
-                LOCAL_PORT,
-                NOW_MS,
-            )
+            .process_inbound_packet(&packet, &peer_hash, &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
             .expect("out-of-order data buffered");
         assert_eq!(manager.pending_delivered_len(), 0);
         let accounting = manager.data_packet_ingress();
@@ -4400,10 +4422,17 @@ mod tests {
         // A duplicate must re-arm the standalone ACK
         // immediately (coalesced), otherwise a single lost ACK
         // strands the sender window forever.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let first = raw_data_packet(receive_stream_id, REMOTE_STREAM_ID, 1);
         manager
-            .process_inbound_packet(&first, &[0_u8; 32], &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
+            .process_inbound_packet(
+                &first,
+                &remote.destination_hash,
+                &local,
+                REMOTE_PORT,
+                LOCAL_PORT,
+                NOW_MS,
+            )
             .expect("first delivery");
         // Delayed-ACK deadline is in the future: nothing due now.
         assert!(manager.poll_acks(NOW_MS).is_empty());
@@ -4412,7 +4441,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &first,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4474,6 +4503,11 @@ mod tests {
         local: &DestinationIdentity,
         receive_stream_id: u32,
     ) -> (usize, usize) {
+        let connection_id = manager.lookup_outbound(receive_stream_id).unwrap();
+        let peer_hash = *manager
+            .get_connection(connection_id)
+            .unwrap()
+            .peer_destination_hash();
         let window = manager.config().max_recv_window_packets as usize;
         let per_packet = crate::streaming::config::MAX_PACKET_PAYLOAD_BYTES;
         for sequence in 1..=(window as u32) {
@@ -4484,14 +4518,7 @@ mod tests {
                 per_packet,
             );
             manager
-                .process_inbound_packet(
-                    &packet,
-                    &[0_u8; 32],
-                    local,
-                    REMOTE_PORT,
-                    LOCAL_PORT,
-                    NOW_MS,
-                )
+                .process_inbound_packet(&packet, &peer_hash, local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
                 .expect("in-order delivery");
         }
         (window, per_packet)
@@ -4628,7 +4655,7 @@ mod tests {
         // (`.../impl/ConnectionPacketHandler.java:145-161`).
         use i2pr_proto::streaming::{DELAY_CHOKE, FLAG_DELAY_REQUESTED};
 
-        let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, connection_id, receive_stream_id) = established_pair();
         let cap = manager.delivered_cap_bytes();
         let (window, per_packet) =
             fill_inbound_buffer_to_cap(&mut manager, &local, receive_stream_id);
@@ -4646,7 +4673,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &overflow,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4707,13 +4734,13 @@ mod tests {
         // request (delay value 0) is honoured on the reference's
         // schedule — it is emitted at once, not deferred to the
         // delayed-ACK deadline.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let packet =
             raw_data_packet_with_immediate_ack_request(receive_stream_id, REMOTE_STREAM_ID, 1);
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4743,12 +4770,12 @@ mod tests {
         // plain-ACK control form (sequence 0 without SYNCHRONIZE)
         // never enters the application receive window and never
         // schedules an acknowledgement.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let packet = raw_ack_only_packet(receive_stream_id, REMOTE_STREAM_ID);
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4770,7 +4797,7 @@ mod tests {
         // Stage 2 (ACK generated): acknowledgements the manager
         // produced, with `no_ack_emitted` as a permanent negative
         // control.
-        let (mut manager, local, _remote, _connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, _connection_id, receive_stream_id) = established_pair();
         let before_ingress = manager.data_packet_ingress();
         let before_ack = manager.ack_generation();
 
@@ -4783,7 +4810,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &packet,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4818,7 +4845,7 @@ mod tests {
         manager
             .process_inbound_packet(
                 &control,
-                &[0_u8; 32],
+                &remote.destination_hash,
                 &local,
                 REMOTE_PORT,
                 LOCAL_PORT,
@@ -4835,10 +4862,17 @@ mod tests {
 
     #[test]
     fn remove_connection_purges_undrained_accounting() {
-        let (mut manager, local, _remote, connection_id, receive_stream_id) = established_pair();
+        let (mut manager, local, remote, connection_id, receive_stream_id) = established_pair();
         let first = raw_data_packet(receive_stream_id, REMOTE_STREAM_ID, 1);
         manager
-            .process_inbound_packet(&first, &[0_u8; 32], &local, REMOTE_PORT, LOCAL_PORT, NOW_MS)
+            .process_inbound_packet(
+                &first,
+                &remote.destination_hash,
+                &local,
+                REMOTE_PORT,
+                LOCAL_PORT,
+                NOW_MS,
+            )
             .expect("delivery");
         assert_eq!(manager.pending_bytes_for(connection_id), 1);
         assert_eq!(manager.pending_delivered_len(), 1);
