@@ -1025,11 +1025,24 @@ mod normal_daemon_owner_tests {
         assert!(manager.request_router_network_sam_retirement(sam_id));
         assert_eq!(product.inner.deferred_activation_requests.len(), 2);
 
+        let now_ms = crate::exploratory_build::install_drain_ageing_fixture(
+            &mut product.inner.coordinator,
+            destination_id,
+        );
+        assert_eq!(
+            product.inner.coordinator.exploratory_liveness_pairs().len(),
+            1
+        );
+        assert_eq!(product.inner.coordinator.pending_len(), 1);
+        let failures_before = product
+            .inner
+            .destination_build_progress
+            .get(&destination_id)
+            .map_or(0, |progress| progress.failed_outbound);
+        product.inner.lifecycle.note_transit_registrations(Some(1));
+
         product.inner.lifecycle.request_graceful();
-        product
-            .advance_destination_pools_at(wall_ms())
-            .await
-            .unwrap();
+        product.advance_destination_pools_at(now_ms).await.unwrap();
         assert!(matches!(
             queued.await.expect("queued activation receipt"),
             Err(crate::service_tunnels::ServiceTunnelError::InvalidConfig(reason))
@@ -1037,13 +1050,71 @@ mod normal_daemon_owner_tests {
         ));
         assert!(product.inner.destination_ids.is_empty());
         assert!(manager.router_network_sam_runtime(sam_id).is_some());
+        assert_eq!(
+            product.inner.lifecycle.status(),
+            crate::service_lifecycle::LifecycleStatus::Drained
+        );
+        assert_eq!(
+            product.inner.coordinator.exploratory_liveness_pairs().len(),
+            1
+        );
+        assert_eq!(product.inner.coordinator.pending_len(), 1);
+        assert!(!crate::service_lifecycle::graceful_shutdown_complete(
+            product.inner.lifecycle.status(),
+            Some(0),
+            product.inner.lifecycle.transit_registrations(),
+            std::time::Duration::from_secs(1),
+        ));
+        // The installed own pair is not an independent graceful hold.
+        assert!(crate::service_lifecycle::graceful_shutdown_complete(
+            product.inner.lifecycle.status(),
+            Some(0),
+            Some(0),
+            std::time::Duration::from_secs(1),
+        ));
+        // With a separate transit registration keeping the router alive,
+        // this tick still settles ownership at its natural deadline.
         product
-            .advance_destination_pools_at(wall_ms())
+            .advance_destination_pools_at(now_ms + 1_000)
             .await
             .unwrap();
         assert!(manager.router_network_sam_runtime(sam_id).is_none());
         assert!(product.inner.deferred_activation_requests.is_empty());
-
+        assert_eq!(product.inner.coordinator.pending_len(), 0);
+        assert_eq!(
+            product.inner.destination_build_progress[&destination_id].failed_outbound,
+            failures_before + 1
+        );
+        assert_eq!(
+            product.inner.coordinator.exploratory_liveness_pairs().len(),
+            1
+        );
+        product
+            .advance_destination_pools_at(now_ms + 600_000)
+            .await
+            .unwrap();
+        assert!(
+            product
+                .inner
+                .coordinator
+                .exploratory_liveness_pairs()
+                .is_empty()
+        );
+        assert_eq!(product.inner.coordinator.registry().inbound_len(), 0);
+        assert_eq!(product.inner.coordinator.registry().outbound_len(), 0);
+        assert_eq!(product.inner.coordinator.pending_len(), 0);
+        assert_eq!(
+            product.inner.destination_build_progress[&destination_id].failed_outbound,
+            failures_before + 1
+        );
+        product
+            .advance_destination_pools_at(now_ms + 600_001)
+            .await
+            .unwrap();
+        assert_eq!(
+            product.inner.destination_build_progress[&destination_id].failed_outbound,
+            failures_before + 1
+        );
         product
             .shutdown()
             .await
@@ -5084,19 +5155,17 @@ impl ServiceProduct {
                 .set_status(retirement.status(monotonic_ms));
             if matches!(
                 retirement,
-                crate::service_lifecycle::RetirementState::Drained
-                    | crate::service_lifecycle::RetirementState::HardCapReached
+                crate::service_lifecycle::RetirementState::HardCapReached
                     | crate::service_lifecycle::RetirementState::HardStopped
             ) {
-                if retirement == crate::service_lifecycle::RetirementState::Drained {
-                    self.process_deferred_activation_request().await;
-                }
                 return Ok(());
             }
         }
         let retiring = self.inner.retirement.is_some();
+        let drained =
+            self.inner.retirement == Some(crate::service_lifecycle::RetirementState::Drained);
         let current_generation = self.manager.committed_generation_id();
-        if current_generation != self.inner.service_generation_id {
+        if !drained && current_generation != self.inner.service_generation_id {
             let previously_known_servers: std::collections::HashSet<_> =
                 self.inner.server_destination_ids.iter().copied().collect();
             let destination_ids = self.inner.destination_ids.clone();
@@ -5195,7 +5264,9 @@ impl ServiceProduct {
             self.inner.service_generation_id = current_generation;
         }
         self.process_deferred_activation_request().await;
-        self.retire_orphaned_sam_destinations();
+        if !drained {
+            self.retire_orphaned_sam_destinations();
+        }
         self.inner.coordinator.advance_time(now_ms);
         for outcome in self.inner.coordinator.expire_pending() {
             // The exploratory driver owns the exploratory
@@ -5211,6 +5282,11 @@ impl ServiceProduct {
                         runtime.note_build_failure()
                     });
             }
+        }
+        // Router participation can outlive drained service groups. Age
+        // still-owned roles and terminal attempts, but do not restart work.
+        if drained {
+            return Ok(());
         }
         // The liveness scheduler is driven on the same tick
         // that advances the coordinator's clock and expires its
