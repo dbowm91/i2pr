@@ -6,6 +6,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(unix)]
+pub mod durable_read;
+
 use std::{
     collections::BTreeSet,
     fs::{self, File, OpenOptions},
