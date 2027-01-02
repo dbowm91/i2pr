@@ -308,6 +308,11 @@ pub(crate) async fn run_ssu2_central_pump(
     }
     let mut clock_health = crate::clock_health::ClockHealthOwner::new();
     inspection.publish_local_clock_health(clock_health.reader());
+    crate::transit_composition::observe_transit_retirement(
+        &mut transit_owner,
+        &group_lifecycle,
+        |_| (),
+    );
     let mut turns = PumpTurns::default();
     loop {
         select_pump_turn! { turns;
@@ -816,13 +821,12 @@ pub(crate) async fn run_ssu2_central_pump(
                     // disabled probe is the fallback for the
                     // no-owner case only, so the two can
                     // never run beside each other.
-                    let _ = crate::transit_composition::dispatch_transit_inbound(
-                        &mut transit_owner,
-                        &outcome,
-                        &inbound,
-                        now_ms,
-                        now_ms / 1_000,
-                        transport,
+                    let _ = crate::transit_composition::observe_transit_retirement(
+                        &mut transit_owner, &group_lifecycle, |owner| {
+                            crate::transit_composition::dispatch_transit_inbound(
+                                owner, &outcome, &inbound, now_ms, now_ms / 1_000, transport,
+                            )
+                        },
                     );
                 }
             }
@@ -851,11 +855,14 @@ pub(crate) async fn run_ssu2_central_pump(
                             .into_iter()
                             .map(|peer| peer.hash()),
                     );
-                    crate::transit_composition::reconcile_transit_peers(
-                        transit,
-                        &mut transit_peers,
-                        &live,
-                        now_ms / 1_000,
+                    crate::transit_composition::observe_transit_retirement(
+                        &mut transit_owner, &group_lifecycle, |owner| {
+                            if let Some(transit) = owner.as_mut() {
+                                crate::transit_composition::reconcile_transit_peers(
+                                    transit, &mut transit_peers, &live, now_ms / 1_000,
+                                );
+                            }
+                        },
                     );
                 }
                 if let Some(state) = floodfill.as_mut() {

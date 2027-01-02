@@ -875,6 +875,9 @@ fn build_daemon_graph_inner(
     if config.ssu2.enabled {
         service_lifecycle.expect_ssu2_sessions();
     }
+    if config.ssu2.enabled && config.transit.participation {
+        service_lifecycle.note_transit_registrations(None);
+    }
     if has_enabled_service_tunnels && bootstrap.is_none() {
         return Err(DaemonError::RuntimeSupervisorFailed(
             "enabled service tunnels require the normal-daemon Destination-group provider, which is not active"
@@ -4916,6 +4919,7 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                 tracing::info!(
                     allowance_secs = crate::service_lifecycle::SERVICE_RETIREMENT_TARGET.as_secs(),
                     transport_sessions = ?service_lifecycle.transport_sessions(),
+                    transit_registrations = ?service_lifecycle.transit_registrations(),
                     "graceful shutdown: existing connections may close for up to 10 minutes; a second signal stops now"
                 );
                 let mut pace = tokio::time::interval(Duration::from_secs(1));
@@ -4937,7 +4941,8 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                         _ = pace.tick() => {
                             let elapsed = started.elapsed();
                             let sessions = service_lifecycle.transport_sessions();
-                            if sessions == Some(0) && !confirmed_empty && elapsed < Duration::from_secs(1)
+                            let transit = service_lifecycle.transit_registrations();
+                            if sessions == Some(0) && transit == Some(0) && !confirmed_empty && elapsed < Duration::from_secs(1)
                             {
                                 confirmed_empty = true;
                                 continue;
@@ -4945,15 +4950,17 @@ pub async fn run_daemon(config: Config) -> Result<(), DaemonError> {
                             if crate::service_lifecycle::graceful_shutdown_complete(
                                 service_lifecycle.status(),
                                 sessions,
+                                transit,
                                 elapsed,
                             ) {
-                                if sessions == Some(0) {
+                                if sessions == Some(0) && transit == Some(0) {
                                     tracing::info!(
-                                        "graceful shutdown: no transport sessions remain"
+                                        "graceful shutdown: no transport sessions or participating tunnels remain"
                                     );
                                 } else {
                                     tracing::info!(
                                         transport_sessions = ?sessions,
+                                        transit_registrations = ?transit,
                                         elapsed_secs = elapsed.as_secs(),
                                         "graceful shutdown allowance elapsed"
                                     );

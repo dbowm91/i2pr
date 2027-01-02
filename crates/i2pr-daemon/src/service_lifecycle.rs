@@ -102,6 +102,7 @@ pub(crate) struct ServiceLifecycleController {
     command: watch::Sender<LifecycleCommand>,
     status: watch::Sender<LifecycleStatus>,
     ssu2_sessions: Arc<AtomicUsize>,
+    transit_registrations: Arc<AtomicUsize>,
     ntcp2_routes: Arc<OnceLock<crate::router_i2np::Ntcp2RouterDeliveryRegistry>>,
     admit_new_sessions: Arc<AtomicBool>,
 }
@@ -120,6 +121,7 @@ impl ServiceLifecycleController {
             command,
             status,
             ssu2_sessions: Arc::new(AtomicUsize::new(0)),
+            transit_registrations: Arc::new(AtomicUsize::new(0)),
             ntcp2_routes: Arc::new(OnceLock::new()),
             admit_new_sessions: Arc::new(AtomicBool::new(true)),
         }
@@ -204,6 +206,17 @@ impl ServiceLifecycleController {
             ssu2_sessions = ?ssu2,
             "transport retirement session sample"
         );
+    }
+
+    /// Participating registrations are distinct from authenticated links.
+    pub(crate) fn note_transit_registrations(&self, count: Option<usize>) {
+        self.transit_registrations
+            .store(count.unwrap_or(usize::MAX), Ordering::Release);
+    }
+
+    pub(crate) fn transit_registrations(&self) -> Option<usize> {
+        let count = self.transit_registrations.load(Ordering::Acquire);
+        (count != usize::MAX).then_some(count)
     }
 
     /// Shared flag the dialing tasks read. Graceful and hard shutdown clear it
@@ -338,6 +351,7 @@ pub(crate) const fn groups_settled(status: LifecycleStatus) -> bool {
 pub(crate) fn graceful_shutdown_complete(
     status: LifecycleStatus,
     transport_sessions: Option<usize>,
+    transit_registrations: Option<usize>,
     elapsed: Duration,
 ) -> bool {
     if elapsed >= SERVICE_RETIREMENT_HARD_CAP {
@@ -346,7 +360,8 @@ pub(crate) fn graceful_shutdown_complete(
     if !groups_settled(status) {
         return false;
     }
-    transport_sessions == Some(0) || elapsed >= SERVICE_RETIREMENT_TARGET
+    (transport_sessions == Some(0) && transit_registrations == Some(0))
+        || elapsed >= SERVICE_RETIREMENT_TARGET
 }
 
 /// Waits one bounded inbound-first startup interval and remains promptly
@@ -392,20 +407,24 @@ mod tests {
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
             Some(0),
+            Some(0),
             Duration::ZERO
         ));
         assert!(!super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
             Some(2),
+            Some(0),
             Duration::from_secs(599)
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
             Some(2),
+            Some(0),
             SERVICE_RETIREMENT_TARGET
         ));
         assert!(!super::graceful_shutdown_complete(
             LifecycleStatus::Active,
+            Some(0),
             Some(0),
             Duration::ZERO
         ));
@@ -414,15 +433,18 @@ mod tests {
                 remaining: super::RemainingBucket::OverFiveMinutes,
             },
             Some(0),
+            Some(0),
             SERVICE_RETIREMENT_TARGET
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::Active,
             Some(3),
+            Some(0),
             SERVICE_RETIREMENT_HARD_CAP
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::Drained,
+            Some(0),
             Some(0),
             Duration::ZERO
         ));
@@ -430,10 +452,31 @@ mod tests {
         assert!(!super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
             None,
+            Some(0),
             Duration::ZERO,
         ));
         assert!(super::graceful_shutdown_complete(
             LifecycleStatus::NoGroups,
+            None,
+            Some(0),
+            SERVICE_RETIREMENT_TARGET,
+        ));
+
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            Some(1),
+            Duration::from_secs(599),
+        ));
+        assert!(!super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
+            None,
+            Duration::ZERO,
+        ));
+        assert!(super::graceful_shutdown_complete(
+            LifecycleStatus::NoGroups,
+            Some(0),
             None,
             SERVICE_RETIREMENT_TARGET,
         ));
