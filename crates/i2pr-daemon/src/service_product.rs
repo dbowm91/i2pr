@@ -1041,6 +1041,43 @@ mod normal_daemon_owner_tests {
             .map_or(0, |progress| progress.failed_outbound);
         product.inner.lifecycle.note_transit_registrations(Some(1));
 
+        // Existing owner state is already reserved when the router begins its
+        // graceful drain; neither a new probe nor a retry is needed.
+        let (outbound, inbound) = product.inner.coordinator.exploratory_liveness_pairs()[0];
+        product
+            .inner
+            .liveness
+            .advance_time(now_ms - product.inner.liveness.config().first_test_delay_ms);
+        product
+            .inner
+            .liveness
+            .register_pair(outbound, inbound)
+            .unwrap();
+        product.inner.liveness.advance_time(now_ms);
+        assert!(matches!(
+            product.inner.liveness.drive(),
+            crate::tunnel_liveness::LivenessAction::SendTest { .. }
+        ));
+        let live_before = product.inner.liveness.counters();
+        assert_eq!(live_before.pending, 1);
+        assert_eq!(live_before.reserved_identifiers, 1);
+        {
+            let mut publications = product.inner.destination_tunnels.lock().await;
+            let id = publications.reserve_ls2_publication().unwrap();
+            publications
+                .note_ls2_publication_sent(
+                    id,
+                    destination_id,
+                    42,
+                    (now_ms / 1000) as u32,
+                    now_ms + 600_000,
+                    now_ms - crate::destination_tunnels::LS2_PUBLICATION_ACK_DEADLINE_MS + 1,
+                )
+                .unwrap();
+        }
+        product.inner.publication_coordinator_pending = 1;
+        let attempts_before = product.inner.publication_attempts;
+
         product.inner.lifecycle.request_graceful();
         product.advance_destination_pools_at(now_ms).await.unwrap();
         assert!(matches!(
@@ -1065,6 +1102,28 @@ mod normal_daemon_owner_tests {
             product.inner.lifecycle.transit_registrations(),
             std::time::Duration::from_secs(1),
         ));
+        let drained_liveness = product.inner.liveness.counters();
+        assert_eq!(drained_liveness.pending, 0);
+        assert_eq!(drained_liveness.active_pairs, 0);
+        assert_eq!(drained_liveness.reserved_identifiers, 1);
+        assert_eq!(drained_liveness.tests_sent, live_before.tests_sent);
+        assert_eq!(
+            drained_liveness.successful_responses,
+            live_before.successful_responses
+        );
+        assert_eq!(
+            drained_liveness.missed_responses,
+            live_before.missed_responses
+        );
+        assert_eq!(
+            product
+                .inner
+                .destination_tunnels
+                .lock()
+                .await
+                .publications_len(),
+            1
+        );
         // The installed own pair is not an independent graceful hold.
         assert!(crate::service_lifecycle::graceful_shutdown_complete(
             product.inner.lifecycle.status(),
@@ -1080,6 +1139,19 @@ mod normal_daemon_owner_tests {
             .unwrap();
         assert!(manager.router_network_sam_runtime(sam_id).is_none());
         assert!(product.inner.deferred_activation_requests.is_empty());
+        assert_eq!(
+            product
+                .inner
+                .destination_tunnels
+                .lock()
+                .await
+                .publications_len(),
+            0
+        );
+        assert_eq!(product.inner.publication_coordinator_pending, 0);
+        assert_eq!(product.inner.publication_attempts, attempts_before);
+        assert!(product.inner.publication_pending.is_empty());
+        assert!(product.inner.publication_retry_after.is_empty());
         assert_eq!(product.inner.coordinator.pending_len(), 0);
         assert_eq!(
             product.inner.destination_build_progress[&destination_id].failed_outbound,
@@ -1102,6 +1174,19 @@ mod normal_daemon_owner_tests {
         );
         assert_eq!(product.inner.coordinator.registry().inbound_len(), 0);
         assert_eq!(product.inner.coordinator.registry().outbound_len(), 0);
+        assert_eq!(
+            product.inner.liveness.counters().reserved_identifiers,
+            1,
+            "wall-clock role ageing must not bypass monotonic retention"
+        );
+        assert_eq!(
+            product.inner.liveness.counters().tests_sent,
+            live_before.tests_sent
+        );
+        assert_eq!(
+            product.inner.liveness.counters().missed_responses,
+            live_before.missed_responses
+        );
         assert_eq!(product.inner.coordinator.pending_len(), 0);
         assert_eq!(
             product.inner.destination_build_progress[&destination_id].failed_outbound,
@@ -5304,6 +5389,20 @@ impl ServiceProduct {
         // Router participation can outlive drained service groups. Age
         // still-owned roles and terminal attempts, but do not restart work.
         if drained {
+            for outbound in self.inner.liveness.tracked_outbound_slots() {
+                self.inner.liveness.unregister_pair(outbound);
+            }
+            self.inner.liveness.reap_probe_reservations(
+                self.inner.coordinator.registry(),
+                std::time::Instant::now(),
+            );
+            self.inner.destination_liveness.tracked_pairs = 0;
+            self.publish_liveness_counters();
+            let mut publications = self.inner.destination_tunnels.lock().await;
+            let _ = publications.reap_unacknowledged_ls2_publications(now_ms);
+            self.inner.publication_coordinator_pending = publications.publications_len();
+            self.inner.publication_pending.clear();
+            self.inner.publication_retry_after.clear();
             return Ok(());
         }
         // The liveness scheduler is driven on the same tick
