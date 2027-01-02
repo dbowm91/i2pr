@@ -888,6 +888,14 @@ fn build_daemon_graph_inner(
             "enabled service tunnels require service_tunnels.enabled = true".to_owned(),
         ));
     }
+    if config.transport.ntcp2.enabled
+        && let Err(refusal) =
+            crate::ntcp2_activation::validate_ntcp2_publication_profile(&config.transport.ntcp2)
+    {
+        return Err(DaemonError::RuntimeSupervisorFailed(
+            refusal.reason().to_owned(),
+        ));
+    }
     // The blanket "controlled-loopback only" refusal at the
     // composition root is replaced by the same profile-aware gate the NTCP2
     // service uses, so there is one authority for the decision. Every
@@ -3417,6 +3425,14 @@ fn register_ntcp2_service(
                 // is still refused, and each refusal now names its own
                 // reason instead of one generic message. The address scope
                 // is derived from the profile and is never widened.
+                if let Err(refusal) =
+                    crate::ntcp2_activation::validate_ntcp2_publication_profile(&config)
+                {
+                    return ntcp2_service_failure(
+                        i2pr_core::ServiceFailureCategory::InvalidState,
+                        refusal.reason(),
+                    );
+                }
                 let dial_scope = match crate::ntcp2_activation::ntcp2_activation_scope(&config) {
                     Ok(scope) => scope,
                     Err(refusal) => {
@@ -6002,6 +6018,26 @@ send_initiator_lookup_probe = true
                 .unwrap(),
             i2pr_runtime::Ntcp2DialScope::Public
         );
+
+        // Directly constructed normalized configuration still fails closed,
+        // but publication cannot determine the independently granted dial scope.
+        for public_dial in [false, true] {
+            let mut incompatible = config.clone();
+            incompatible.transport.ntcp2.public_dial = public_dial;
+            let scope =
+                crate::ntcp2_activation::ntcp2_activation_scope(&incompatible.transport.ntcp2)
+                    .unwrap();
+            incompatible.transport.ntcp2.publish_bound_address = true;
+            assert_eq!(
+                crate::ntcp2_activation::ntcp2_activation_scope(&incompatible.transport.ntcp2),
+                Ok(scope)
+            );
+            assert!(matches!(
+                build_daemon_graph(&incompatible),
+                Err(DaemonError::RuntimeSupervisorFailed(message))
+                    if message.contains("initiator_only cannot bind or publish")
+            ));
+        }
 
         let remote_dir = temp.path().join("peer");
         IdentityStore::prepare_directory(&remote_dir).unwrap();
