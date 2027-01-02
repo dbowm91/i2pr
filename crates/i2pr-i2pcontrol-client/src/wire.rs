@@ -60,6 +60,9 @@ pub enum RouterField {
     NetworkStatus,
     KnownPeers,
     ActivePeers,
+    KnownPeerHashes,
+    ActivePeerHashes,
+    ActivePeerStats,
     TunnelInventory,
     PrivateBook,
     LocalBook,
@@ -75,6 +78,9 @@ impl RouterField {
             Self::NetworkStatus => "i2p.router.net.status",
             Self::KnownPeers => "i2p.router.netdb.knownpeers",
             Self::ActivePeers => "i2p.router.netdb.activepeers",
+            Self::KnownPeerHashes => "i2p.router.netdb.peers.list",
+            Self::ActivePeerHashes => "i2p.router.netdb.activepeers.list",
+            Self::ActivePeerStats => "i2p.router.netdb.activepeers.stats",
             Self::TunnelInventory => "i2p.router.net.tunnels.i2ptunnel",
             Self::PrivateBook => "i2p.router.addressbook.private.list",
             Self::LocalBook => "i2p.router.addressbook.local.list",
@@ -291,7 +297,9 @@ impl Client {
 
     fn complete_pending(&mut self, pending: Pending, body: &[u8]) -> Result<Next, ClientError> {
         let unavailable = match (&pending.phase, &pending.read) {
-            (Phase::Read, ReadIntent::RouterInfo(field)) => crate::books::owner_gap(*field),
+            (Phase::Read, ReadIntent::RouterInfo(field)) => {
+                crate::books::owner_gap(*field).or_else(|| crate::peers::owner_gap(*field))
+            }
             _ => None,
         };
         let result = decode(body, pending.id, unavailable);
@@ -538,6 +546,9 @@ mod tests {
             RouterField::NetworkStatus,
             RouterField::KnownPeers,
             RouterField::ActivePeers,
+            RouterField::KnownPeerHashes,
+            RouterField::ActivePeerHashes,
+            RouterField::ActivePeerStats,
             RouterField::TunnelInventory,
             RouterField::PrivateBook,
             RouterField::LocalBook,

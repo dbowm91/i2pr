@@ -4,7 +4,8 @@ A read-only, caller-driven Rust client for I2PControl API 1 and its supported
 Proposal 170 selectors. It provides immutable endpoint intent, correlated
 bounded JSON-RPC requests and responses, token handling and six typed overview
 fields (version, uptime, status, network status, known and active peers),
-service-tunnel inventory and named detail, and selected address-book reads.
+service-tunnel inventory and named detail, selected address-book reads, and
+selected NetDB peer hash lists with active-statistics coverage.
 Unknown, unavailable, unsupported and failed are distinct from returned
 values, including integer zero.
 
@@ -63,6 +64,13 @@ independent cryptographic validation. Address mappings can be private, so
 callers must authorize book access and must not log or persist them casually.
 The client does not read subscriptions or configuration through this typed
 book API.
+
+Peer views select exactly the known or active hash list; identifiers are
+canonical I2P Base64 and are not independently authenticated by the display
+client. Local peer-set membership can be sensitive: do not log the full
+hashes or expose them by default. Active statistics currently distinguish
+an explicit empty list from a nonempty unsupported projection or an
+unavailable owner. No serialized RouterInfo is requested by these reads.
 
 An explicit returned empty collection differs from unknown, unavailable,
 unsupported or failed. Oversized, malformed or incomplete lists are not

@@ -5,6 +5,7 @@
 mod books;
 mod endpoint;
 mod overview;
+mod peers;
 mod read;
 mod tunnels;
 mod wire;
@@ -13,6 +14,10 @@ pub use books::{BookEntry, BookRead, BookResult, BookStep};
 pub use endpoint::{EndpointIntent, SecurityIntent};
 pub use i2pr_i2pcontrol::BookType;
 pub use overview::{OverviewField, OverviewRead, OverviewResult, OverviewStep, OverviewValue};
+pub use peers::{
+    PeerHash, PeerHashesRead, PeerHashesResult, PeerHashesStep, PeerSet, PeerStats, PeerStatsRead,
+    PeerStatsResult, PeerStatsStep,
+};
 pub use tunnels::{
     TunnelDetail, TunnelDetailRead, TunnelDetailResult, TunnelDetailStep, TunnelInventoryRead,
     TunnelInventoryResult, TunnelInventoryStep, TunnelSide, TunnelSummary,
