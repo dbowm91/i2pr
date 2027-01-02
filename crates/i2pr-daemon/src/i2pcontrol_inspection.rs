@@ -3419,7 +3419,19 @@ mod tests {
 
     #[test]
     fn plan295_matrix_census_matches_contract() {
-        assert_eq!(matrix_census(), (27, 1, 1, 1));
+        assert_eq!(matrix_census(), (25, 3, 1, 1));
+        for selector in [
+            RouterInfoSelector::NetDbKnownPeers,
+            RouterInfoSelector::NetDbActivePeers,
+        ] {
+            assert_eq!(
+                source_row(selector).availability,
+                SourceAvailability::PublishedGated {
+                    owner: "i2pr-netdb",
+                    owner_plan: "295"
+                }
+            );
+        }
     }
 
     #[test]
