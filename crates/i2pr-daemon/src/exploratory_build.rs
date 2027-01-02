@@ -921,7 +921,7 @@ struct PendingBuild {
 }
 
 #[derive(Default)]
-struct BuildDeliverySet {
+pub(crate) struct BuildDeliverySet {
     required: usize,
     tickets: Vec<Option<RouterDeliveryTicket>>,
     observed: usize,
@@ -946,8 +946,18 @@ pub enum BuildEmissionDisposition {
     UnobservedTransport,
 }
 
+const MAX_LIVENESS_DELIVERY_CELLS: usize = 4;
+
 impl BuildDeliverySet {
-    fn disposition(&self) -> BuildEmissionDisposition {
+    pub(crate) fn is_complete_liveness_admission(&self) -> bool {
+        (1..=MAX_LIVENESS_DELIVERY_CELLS).contains(&self.required)
+            && self.tickets.len() == self.required
+            && self.tickets.iter().all(Option::is_some)
+            && !self.unobserved
+            && !self.failed
+    }
+
+    pub(crate) fn disposition(&self) -> BuildEmissionDisposition {
         if self.failed {
             if self.observed < self.tickets.len() {
                 return BuildEmissionDisposition::Pending;
@@ -975,7 +985,7 @@ impl BuildDeliverySet {
         self.tickets.iter().any(Option::is_some)
     }
 
-    fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         for slot in &mut self.tickets {
             let Some(ticket) = slot.as_mut() else {
                 continue;
@@ -991,6 +1001,38 @@ impl BuildDeliverySet {
             }
         }
     }
+}
+
+fn deliver_liveness_cells(
+    cells: Vec<(PeerId, Vec<u8>, u32)>,
+    delivery: &RouterDeliveryService,
+) -> Result<BuildDeliverySet, BuildCoordinatorError> {
+    if !(1..=MAX_LIVENESS_DELIVERY_CELLS).contains(&cells.len()) {
+        return Err(BuildCoordinatorError::Coordinator(
+            "liveness probe cell count outside bound",
+        ));
+    }
+    let mut writes = BuildDeliverySet {
+        required: cells.len(),
+        ..Default::default()
+    };
+    for (target_peer, transport_wire, _) in cells {
+        let request =
+            RouterDeliveryRequest::new(target_peer, transport_wire, BUILD_DELIVERY_TIMEOUT)
+                .map_err(|_| {
+                    BuildCoordinatorError::Coordinator("delivery request validation failed")
+                })?;
+        let (result, _, ticket) =
+            delivery.deliver_with_ticket(request, &i2pr_runtime::CancellationToken::new());
+        if !matches!(result, RouterDeliveryOutcome::Accepted) {
+            return Err(BuildCoordinatorError::Coordinator(
+                "liveness probe delivery was refused",
+            ));
+        }
+        writes.unobserved |= ticket.is_none();
+        writes.tickets.push(ticket);
+    }
+    Ok(writes)
 }
 
 struct RetainedBuildDeliverySet {
@@ -1504,7 +1546,7 @@ impl ExploratoryBuildCoordinator {
     /// The emission reuses `compose_outbound_build_deliveries` —
     /// the same outbound role, the same cell composition, the same
     /// delivery seam. There is no private parallel pipeline.
-    pub fn emit_liveness_probe<R>(
+    pub(crate) fn emit_liveness_probe<R>(
         &mut self,
         outbound_slot: TunnelSlot,
         inbound_slot: TunnelSlot,
@@ -1512,7 +1554,7 @@ impl ExploratoryBuildCoordinator {
         now_ms: u64,
         delivery: &RouterDeliveryService,
         rng: &mut R,
-    ) -> Result<(), BuildCoordinatorError>
+    ) -> Result<BuildDeliverySet, BuildCoordinatorError>
     where
         R: CryptoRng + RngCore,
     {
@@ -1523,24 +1565,16 @@ impl ExploratoryBuildCoordinator {
             now_ms,
             rng,
         )?;
-        for (target_peer, transport_wire, _) in cells {
-            let request =
-                RouterDeliveryRequest::new(target_peer, transport_wire, BUILD_DELIVERY_TIMEOUT)
-                    .map_err(|_| {
-                        BuildCoordinatorError::Coordinator("delivery request validation failed")
-                    })?;
-            let (result, _selected, _ticket) =
-                delivery.deliver_with_ticket(request, &i2pr_runtime::CancellationToken::new());
-            if !matches!(result, RouterDeliveryOutcome::Accepted) {
+        let writes = match deliver_liveness_cells(cells, delivery) {
+            Ok(writes) => writes,
+            Err(error) => {
                 self.counters.liveness_probe_failures =
                     self.counters.liveness_probe_failures.saturating_add(1);
-                return Err(BuildCoordinatorError::Coordinator(
-                    "liveness probe delivery was refused",
-                ));
+                return Err(error);
             }
-        }
+        };
         self.counters.liveness_probes = self.counters.liveness_probes.saturating_add(1);
-        Ok(())
+        Ok(writes)
     }
 
     /// Composes one liveness probe through the coordinator's
@@ -1710,7 +1744,7 @@ impl ExploratoryBuildCoordinator {
     /// same outbound role, the same cell composition, the same delivery
     /// seam as the exploratory probe. There is no private parallel
     /// pipeline.
-    pub fn emit_destination_liveness_probe<R>(
+    pub(crate) fn emit_destination_liveness_probe<R>(
         &mut self,
         outbound_slot: TunnelSlot,
         local_receive: TunnelId,
@@ -1718,7 +1752,7 @@ impl ExploratoryBuildCoordinator {
         now_ms: u64,
         delivery: &RouterDeliveryService,
         rng: &mut R,
-    ) -> Result<(), BuildCoordinatorError>
+    ) -> Result<BuildDeliverySet, BuildCoordinatorError>
     where
         R: CryptoRng + RngCore,
     {
@@ -1729,27 +1763,19 @@ impl ExploratoryBuildCoordinator {
             now_ms,
             rng,
         )?;
-        for (target_peer, transport_wire, _) in cells {
-            let request =
-                RouterDeliveryRequest::new(target_peer, transport_wire, BUILD_DELIVERY_TIMEOUT)
-                    .map_err(|_| {
-                        BuildCoordinatorError::Coordinator("delivery request validation failed")
-                    })?;
-            let (result, _selected, _ticket) =
-                delivery.deliver_with_ticket(request, &i2pr_runtime::CancellationToken::new());
-            if !matches!(result, RouterDeliveryOutcome::Accepted) {
+        let writes = match deliver_liveness_cells(cells, delivery) {
+            Ok(writes) => writes,
+            Err(error) => {
                 self.counters.liveness_destination_probe_failures = self
                     .counters
                     .liveness_destination_probe_failures
                     .saturating_add(1);
-                return Err(BuildCoordinatorError::Coordinator(
-                    "destination liveness probe delivery was refused",
-                ));
+                return Err(error);
             }
-        }
+        };
         self.counters.liveness_destination_probes =
             self.counters.liveness_destination_probes.saturating_add(1);
-        Ok(())
+        Ok(writes)
     }
 
     /// Returns the data-plane registry holding the installed tunnel
@@ -5125,6 +5151,153 @@ mod plan_504_tests {
             3,
             "direct, wrong-role and unmatched answers are counted, not credited"
         );
+
+        // The production write gate is tested with controlled writer receipts, not
+        // by treating the synthetic cryptographic cell above as a socket write.
+        let new_probe = || {
+            let mut scheduler = TunnelLivenessScheduler::new(LivenessConfig::plan_185_defaults());
+            scheduler.advance_time(NOW_MS);
+            scheduler
+                .register_pair(outbound_slot, inbound_slot)
+                .unwrap();
+            scheduler.advance_time(NOW_MS + crate::tunnel_liveness::FIRST_LIVENESS_DELAY_MS + 1);
+            let LivenessAction::SendTest {
+                test_id,
+                probe_message_id,
+                ..
+            } = scheduler.drive()
+            else {
+                panic!("probe due");
+            };
+            assert_eq!(probe_message_id, status.message_id);
+            (scheduler, test_id)
+        };
+        let ticket = |rx| {
+            crate::router_i2np::RouterDeliveryTicket::from_receiver(
+                i2pr_transport::PeerId::from_hash(peer(0x21).hash()),
+                RouterDeliveryTransport::Ssu2(i2pr_transport::LinkId::new(1).unwrap()),
+                rx,
+            )
+        };
+        let now = NOW_MS + crate::tunnel_liveness::FIRST_LIVENESS_DELAY_MS + 1;
+        let (mut scheduler, id) = new_probe();
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
+        let (second_tx, second_rx) = tokio::sync::oneshot::channel();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 2,
+                tickets: vec![Some(ticket(first_rx)), Some(ticket(second_rx))],
+                ..Default::default()
+            },
+        );
+        first_tx.send(true).unwrap();
+        assert_eq!(
+            scheduler.record_writer_bound_response(
+                &coordinator,
+                wrong_receive,
+                probe_message_id,
+                now
+            ),
+            None
+        );
+        assert_eq!(
+            scheduler.record_writer_bound_response(&coordinator, receive, probe_message_id, now),
+            None
+        );
+        assert_eq!(scheduler.pending_tests(), 1);
+        assert_eq!(scheduler.counters().successful_responses, 0);
+        assert_eq!(scheduler.counters().writer_confirmed_probes, 0);
+        second_tx.send(true).unwrap();
+        scheduler.settle_writer_receipts(&coordinator, now);
+        assert_eq!(scheduler.counters().writer_confirmed_probes, 1);
+        assert_eq!(scheduler.counters().successful_responses, 1);
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(
+            scheduler.record_writer_bound_response(&coordinator, receive, probe_message_id, now),
+            None
+        );
+
+        // A local writer refusal, an unknown completion, and a pending writer
+        // reaching its deadline all abandon rather than penalize the peer.
+        for outcome in [Some(false), None] {
+            let (mut scheduler, id) = new_probe();
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            scheduler.attach_writer_receipts(
+                id,
+                super::BuildDeliverySet {
+                    required: 1,
+                    tickets: vec![Some(ticket(rx))],
+                    ..Default::default()
+                },
+            );
+            assert_eq!(
+                scheduler.record_writer_bound_response(
+                    &coordinator,
+                    receive,
+                    probe_message_id,
+                    now
+                ),
+                None
+            );
+            if let Some(value) = outcome {
+                tx.send(value).unwrap();
+            } else {
+                drop(tx);
+            }
+            scheduler.settle_writer_receipts(&coordinator, now);
+            assert_eq!(scheduler.pending_tests(), 0);
+            assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+            assert_eq!(scheduler.counters().successful_responses, 0);
+            assert_eq!(scheduler.counters().missed_responses, 0);
+        }
+        let (mut scheduler, id) = new_probe();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 1,
+                tickets: vec![None],
+                unobserved: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+
+        let (mut scheduler, id) = new_probe();
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
+        let (second_tx, second_rx) = tokio::sync::oneshot::channel();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 2,
+                tickets: vec![Some(ticket(first_rx)), Some(ticket(second_rx))],
+                ..Default::default()
+            },
+        );
+        first_tx.send(true).unwrap();
+        second_tx.send(false).unwrap();
+        scheduler.settle_writer_receipts(&coordinator, now);
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+        assert_eq!(scheduler.counters().writer_confirmed_probes, 0);
+        assert_eq!(scheduler.counters().missed_responses, 0);
+
+        let (mut scheduler, id) = new_probe();
+        let (_tx, rx) = tokio::sync::oneshot::channel();
+        scheduler.attach_writer_receipts(
+            id,
+            super::BuildDeliverySet {
+                required: 1,
+                tickets: vec![Some(ticket(rx))],
+                ..Default::default()
+            },
+        );
+        let deadline = now + crate::tunnel_liveness::LIVENESS_RESPONSE_TIMEOUT_MS;
+        scheduler.settle_writer_receipts(&coordinator, deadline);
+        assert_eq!(scheduler.pending_tests(), 0);
+        assert_eq!(scheduler.counters().writer_unproven_probes, 1);
+        assert_eq!(scheduler.counters().missed_responses, 0);
     }
 
     #[test]

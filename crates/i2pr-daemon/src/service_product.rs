@@ -3997,6 +3997,9 @@ impl ServiceProduct {
     /// scheduler is a plain value the tick advances.
     async fn drive_tunnel_liveness(&mut self, now_ms: u64) {
         self.sync_liveness_pairs();
+        self.inner
+            .liveness
+            .settle_writer_receipts(&self.inner.coordinator, now_ms);
         self.inner.liveness.advance_time(now_ms);
         for _ in 0..MAX_LIVENESS_DRIVES_PER_TICK {
             match self.inner.liveness.drive() {
@@ -4141,7 +4144,7 @@ impl ServiceProduct {
         let mut rng = match ChaCha8Rng::try_from_os_rng() {
             Ok(rng) => rng,
             Err(_) => {
-                self.inner.liveness.abandon_test(test_id);
+                self.inner.liveness.reject_writer_probe(test_id);
                 return;
             }
         };
@@ -4174,13 +4177,16 @@ impl ServiceProduct {
                 &mut rng,
             ),
         };
-        if let Err(error) = emitted {
-            tracing::debug!(
-                transition = "liveness_probe_not_emitted",
-                reason = %error,
-                "the liveness probe could not be emitted"
-            );
-            self.inner.liveness.abandon_test(test_id);
+        match emitted {
+            Ok(writes) => self.inner.liveness.attach_writer_receipts(test_id, writes),
+            Err(error) => {
+                tracing::debug!(
+                    transition = "liveness_probe_not_emitted",
+                    reason = %error,
+                    "the liveness probe could not be emitted"
+                );
+                self.inner.liveness.reject_writer_probe(test_id);
+            }
         }
     }
 
@@ -6552,16 +6558,17 @@ impl ServiceProduct {
                 // publication reply-token space, so the two
                 // correlations below cannot claim the same answer.
                 let liveness_test = TunnelId::new(receive_tunnel_id).ok().and_then(|receive| {
-                    self.inner.liveness.record_tunneled_response(
+                    self.inner.liveness.record_writer_bound_response(
                         &self.inner.coordinator,
                         receive,
                         status.message_id,
+                        wall_ms(),
                     )
                 });
                 if liveness_test.is_some() {
                     tracing::debug!(
                         transition = "liveness_response_correlated",
-                        "a tunnel liveness probe was answered on the exploratory inbound tunnel (counts only)",
+                        "a writer-confirmed liveness response arrived on its expected inbound role",
                     );
                 }
                 // A `DeliveryStatus` that carries a

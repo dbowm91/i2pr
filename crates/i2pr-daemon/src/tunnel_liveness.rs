@@ -53,7 +53,10 @@ use thiserror::Error;
 use i2pr_tunnel::identity::TunnelId;
 use i2pr_tunnel::pool::TunnelSlot;
 
-use crate::exploratory_build::{BuildCoordinatorOutcome, ExploratoryBuildCoordinator};
+use crate::exploratory_build::{
+    BuildCoordinatorOutcome, BuildDeliverySet, BuildEmissionDisposition,
+    ExploratoryBuildCoordinator,
+};
 use crate::router_i2np::{RouterI2npKind, RouterI2npOutcome};
 
 /// First test delay after the pair becomes active.
@@ -189,6 +192,10 @@ impl std::fmt::Display for LivenessTestId {
 pub struct LivenessCounters {
     /// Tests the scheduler emitted.
     pub tests_sent: u64,
+    /// Live probes with every selected source socket writer completed.
+    pub writer_confirmed_probes: u64,
+    /// Live probes abandoned for local write refusal, unknown completion or expiry.
+    pub writer_unproven_probes: u64,
     /// Successful responses the scheduler received.
     pub successful_responses: u64,
     /// Missed responses the scheduler expired.
@@ -255,17 +262,32 @@ impl PairState {
 }
 
 /// One pending test the scheduler is awaiting a response for.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 struct PendingTest {
     outbound_slot: TunnelSlot,
     inbound_slot: TunnelSlot,
-    scheduled_at_ms: u64,
     deadline_ms: u64,
     /// Identifier the probe carried in its `DeliveryStatus` body.
     ///
     /// The remote echoes this value back, so it is the
     /// only authenticated way to attribute a response to a test.
     probe_message_id: u32,
+    writer: Option<PendingProbeWrite>,
+}
+
+struct PendingProbeWrite {
+    writes: BuildDeliverySet,
+    confirmed: bool,
+    provisional: Option<(TunnelId, u32)>,
+}
+
+impl std::fmt::Debug for PendingProbeWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingProbeWrite")
+            .field("confirmed", &self.confirmed)
+            .field("has_provisional", &self.provisional.is_some())
+            .finish()
+    }
 }
 
 /// Daemon-owned creator-side tunnel liveness scheduler.
@@ -404,6 +426,126 @@ impl TunnelLivenessScheduler {
         self.pending.remove(&test_id).is_some()
     }
 
+    pub(crate) fn reject_writer_probe(&mut self, test_id: LivenessTestId) {
+        if self.abandon_test(test_id) {
+            self.counters.writer_unproven_probes =
+                self.counters.writer_unproven_probes.saturating_add(1);
+        }
+    }
+
+    pub(crate) fn attach_writer_receipts(
+        &mut self,
+        test_id: LivenessTestId,
+        writes: BuildDeliverySet,
+    ) {
+        let Some(test) = self.pending.get_mut(&test_id) else {
+            return;
+        };
+        if test.writer.is_some() {
+            return;
+        }
+        if !writes.is_complete_liveness_admission() {
+            self.reject_writer_probe(test_id);
+            return;
+        }
+        test.writer = Some(PendingProbeWrite {
+            writes,
+            confirmed: false,
+            provisional: None,
+        });
+    }
+
+    /// Settles only existing writer tickets, never waits or starts a task.
+    pub(crate) fn settle_writer_receipts(
+        &mut self,
+        coordinator: &ExploratoryBuildCoordinator,
+        now_ms: u64,
+    ) {
+        let ids: Vec<_> = self.pending.keys().copied().collect();
+        for id in ids {
+            let Some(test) = self.pending.get_mut(&id) else {
+                continue;
+            };
+            let Some(probe) = test.writer.as_mut() else {
+                continue;
+            };
+            if probe.confirmed {
+                continue;
+            }
+            // An unobserved completion at the original deadline is local uncertainty.
+            if test.deadline_ms <= now_ms {
+                self.reject_writer_probe(id);
+                continue;
+            }
+            probe.writes.poll();
+            match probe.writes.disposition() {
+                BuildEmissionDisposition::Pending => {}
+                BuildEmissionDisposition::AllOriginatorDeliveriesEmitted => {
+                    probe.confirmed = true;
+                    self.counters.writer_confirmed_probes =
+                        self.counters.writer_confirmed_probes.saturating_add(1);
+                    tracing::debug!(
+                        transition = "liveness_probe_writer_confirmed",
+                        "all liveness probe cells accepted by their socket writers"
+                    );
+                    if let Some((receive, acknowledged)) = probe.provisional.take() {
+                        if self
+                            .record_tunneled_response(coordinator, receive, acknowledged)
+                            .is_some()
+                        {
+                            tracing::debug!(
+                                transition = "liveness_response_correlated",
+                                "a writer-confirmed liveness response arrived on its expected inbound role"
+                            );
+                        } else {
+                            self.reject_writer_probe(id);
+                        }
+                    }
+                }
+                _ => self.reject_writer_probe(id),
+            }
+        }
+    }
+
+    /// Credits an exact tunneled response only after every originator write
+    /// completed. Retains at most one matching response while that proof settles.
+    pub(crate) fn record_writer_bound_response(
+        &mut self,
+        coordinator: &ExploratoryBuildCoordinator,
+        receive: TunnelId,
+        acknowledged_message_id: u32,
+        now_ms: u64,
+    ) -> Option<LivenessTestId> {
+        self.settle_writer_receipts(coordinator, now_ms);
+        let slot = coordinator.registry_inbound_slot(receive);
+        let matched = self.pending.iter().find_map(|(id, test)| {
+            (test.probe_message_id == acknowledged_message_id
+                && Some(test.inbound_slot) == slot
+                && now_ms < test.deadline_ms)
+                .then_some(*id)
+        });
+        let Some(id) = matched else {
+            self.counters.unauthenticated_responses =
+                self.counters.unauthenticated_responses.saturating_add(1);
+            return None;
+        };
+        let Some(probe) = self
+            .pending
+            .get_mut(&id)
+            .and_then(|test| test.writer.as_mut())
+        else {
+            self.reject_writer_probe(id);
+            return None;
+        };
+        if probe.confirmed {
+            return self.record_tunneled_response(coordinator, receive, acknowledged_message_id);
+        }
+        if probe.provisional.is_none() {
+            probe.provisional = Some((receive, acknowledged_message_id));
+        }
+        None
+    }
+
     /// Drives the scheduler one tick at the current wall-clock.
     /// Returns the highest-priority action the pump should perform
     /// (a [`LivenessAction::SendTest`] when a test is due,
@@ -428,6 +570,15 @@ impl TunnelLivenessScheduler {
             })
             .collect();
         for id in expired {
+            if self
+                .pending
+                .get(&id)
+                .and_then(|test| test.writer.as_ref())
+                .is_some_and(|probe| !probe.confirmed)
+            {
+                self.reject_writer_probe(id);
+                continue;
+            }
             if let Some(test) = self.pending.remove(&id) {
                 self.counters.missed_responses = self.counters.missed_responses.saturating_add(1);
                 self.record_failure(test.outbound_slot);
@@ -504,9 +655,9 @@ impl TunnelLivenessScheduler {
                 PendingTest {
                     outbound_slot: pair.outbound_slot,
                     inbound_slot: pair.inbound_slot,
-                    scheduled_at_ms: now_ms,
                     deadline_ms,
                     probe_message_id,
+                    writer: None,
                 },
             );
             if let Some(state) = self.pairs.get_mut(&pair.outbound_slot) {
@@ -578,6 +729,8 @@ impl TunnelLivenessScheduler {
 
     /// Correlates a DeliveryStatus recovered by the authenticated inbound
     /// tunnel-data dispatcher, using the registry's current receive-id binding.
+    /// This role-only seam does not establish a socket write; the live product
+    /// uses record_writer_bound_response.
     pub fn record_tunneled_response(
         &mut self,
         coordinator: &ExploratoryBuildCoordinator,

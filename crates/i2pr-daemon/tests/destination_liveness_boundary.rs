@@ -428,10 +428,19 @@ fn the_destination_probe_is_composed_through_the_canonical_seam() {
         check_body_contains(
             &source,
             "emit_destination_liveness_probe",
-            "deliver_with_ticket("
+            "deliver_liveness_cells("
         ),
         None,
-        "the destination probe must be delivered through the canonical seam"
+        "the destination probe must use the shared liveness delivery seam"
+    );
+    assert_eq!(
+        check_body_contains_all(
+            &source,
+            "deliver_liveness_cells",
+            &["deliver_with_ticket(", "writes.tickets.push(ticket)"],
+        ),
+        None,
+        "the canonical seam must deliver and retain its actual writer receipts"
     );
 }
 
@@ -798,7 +807,7 @@ fn emit_destination_liveness_probe(&mut self, slot: Slot) -> Result<(), Error> {
         check_body_contains(
             never_delivered,
             "emit_destination_liveness_probe",
-            "deliver_with_ticket("
+            "deliver_liveness_cells("
         )
         .is_some(),
         "rule 6 must detect a probe that is never delivered"
