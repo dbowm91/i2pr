@@ -1145,7 +1145,8 @@ fn build_daemon_graph_inner(
         tracing::warn!("controlled NTCP2 lookup probe withheld outside isolated loopback policy");
     }
     let ntcp2_delivery =
-        crate::router_i2np::Ntcp2RouterDeliveryRegistry::with_lookup_owner(lookup_owner);
+        crate::router_i2np::Ntcp2RouterDeliveryRegistry::with_lookup_owner(lookup_owner)
+            .with_dial_admission(group_lifecycle.admit_new_sessions_flag());
     let (router_ingress_tx, router_ingress_rx) =
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
@@ -1177,6 +1178,7 @@ fn build_daemon_graph_inner(
                 bandwidth: bandwidth.clone(),
                 bootstrap: bootstrap.clone(),
                 ingress: ntcp2_ingress.clone(),
+                admit_new_sessions: group_lifecycle.admit_new_sessions_flag(),
                 local_router_info: local_router_info_tx.clone(),
                 committed_owner: committed_owner_rx,
                 initiator_offer: initiator_offer_tx,
@@ -3310,6 +3312,7 @@ struct Ntcp2ServiceRegistration<'a> {
     bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     ingress: Ntcp2IngressOwner,
+    admit_new_sessions: Arc<std::sync::atomic::AtomicBool>,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     committed_owner: ntcp2_committed::CommittedOwnerSlot,
     initiator_offer: ntcp2_initiator::InitiatorOfferSender,
@@ -3331,6 +3334,7 @@ fn register_ntcp2_service(
         bandwidth,
         bootstrap,
         ingress,
+        admit_new_sessions,
         local_router_info,
         committed_owner,
         initiator_offer,
@@ -3405,6 +3409,7 @@ fn register_ntcp2_service(
             let children = ctx.children();
             let readiness = ctx.readiness();
             let outbound_dial_rx = Arc::clone(&outbound_dial_rx);
+            let admit_new_sessions = Arc::clone(&admit_new_sessions);
             Box::pin(async move {
                 // The blanket "controlled-loopback only"
                 // refusal is replaced by a profile-aware gate. Every
@@ -3671,6 +3676,7 @@ fn register_ntcp2_service(
                     let outbound_ingress = router_ingress.clone();
                     let outbound_ingress_budget = router_ingress_budget.clone();
                     let outbound_delivery = ntcp2_delivery.clone();
+                    let outbound_admission = Arc::clone(&admit_new_sessions);
                     let outbound_send_timeout = ntcp2_send_timeout;
                     let outbound_public_dial = config.public_dial;
                     let outbound_controlled_qualification = config.qualification_profile
@@ -3696,6 +3702,12 @@ fn register_ntcp2_service(
                                 } => peer,
                                 _ = health_tick.tick() => None,
                             };
+                            if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
+                                if let Some(peer) = requested_peer {
+                                    outbound_delivery.cancel_outbound_dial(peer);
+                                }
+                                continue;
+                            }
                             // A controlled-loopback qualification without public_dial
                             // waits for an explicit request, so its initiating
                             // phases do not collide with a stock Java StoreJob.
@@ -3836,6 +3848,10 @@ fn register_ntcp2_service(
                             let Some(raw_id) = allocate_ntcp2_link_generation() else {
                                 return Ok(());
                             };
+                            if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
+                                outbound_delivery.cancel_outbound_dial(peer);
+                                continue;
+                            }
                             let mut link = match outbound_runtime
                                 .dial_authenticated_peer_in_scope(
                                     outbound_dial_scope,
@@ -3852,6 +3868,10 @@ fn register_ntcp2_service(
                             {
                                 Ok(link) => link,
                                 Err(error) => {
+                                    if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
+                                        outbound_delivery.cancel_outbound_dial(peer);
+                                        continue;
+                                    }
                                     tracing::info!(
                                         error = ?error,
                                         dial_scope = outbound_dial_scope.name(),
@@ -3861,6 +3881,11 @@ fn register_ntcp2_service(
                                     continue;
                                 }
                             };
+                            if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
+                                link.close();
+                                outbound_delivery.cancel_outbound_dial(peer);
+                                continue;
+                            }
                             if let (Some(reader), Some(record)) = (&outbound_committed, &committed_record)
                                 && !reader.still_current(record)
                             {
@@ -3874,6 +3899,15 @@ fn register_ntcp2_service(
                             let (send_tx, mut send_rx) = tokio::sync::mpsc::channel(16);
                             if !outbound_delivery.register_outbound(peer, link_id, send_tx) {
                                 link.close();
+                                if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
+                                    outbound_delivery.cancel_outbound_dial(peer);
+                                }
+                                continue;
+                            }
+                            if !outbound_admission.load(std::sync::atomic::Ordering::Acquire) {
+                                outbound_delivery.remove(peer, link_id);
+                                link.close();
+                                outbound_delivery.cancel_outbound_dial(peer);
                                 continue;
                             }
                             outbound_delivery.clear_ntcp2_dial_failure(peer);
@@ -6013,11 +6047,12 @@ send_initiator_lookup_probe = true
         )));
         let _ = bootstrap.lock().unwrap().store_mut().insert(record);
         let inspection = Arc::new(InspectionHandles::from_config(&config));
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
         let graph = build_daemon_graph_inner(
             &config,
             &inspection,
-            Some(bootstrap),
-            crate::service_lifecycle::ServiceLifecycleController::new(),
+            Some(Arc::clone(&bootstrap)),
+            lifecycle.clone(),
         )
         .unwrap();
         let order = graph.startup_order();
@@ -6122,6 +6157,96 @@ send_initiator_lookup_probe = true
         )
         .unwrap();
         assert_eq!(current_info.addresses(), info.addresses());
+
+        // A second eligible local peer is deliberately held mid-handshake
+        // while the real lifecycle owner closes admission.
+        let mut second_listener = runtime
+            .listen("127.0.0.1:0".parse().unwrap(), &scope)
+            .await
+            .unwrap();
+        let second = i2pr_crypto::RouterIdentityBundle::generate(&mut i2pr_crypto::OsRng).unwrap();
+        let second_hash = *second.identity().hash().unwrap().as_bytes();
+        let second_dir = temp.path().join("second-peer");
+        IdentityStore::prepare_directory(&second_dir).unwrap();
+        let second_keys = Ntcp2TransportIdentityStore::in_data_dir(&second_dir)
+            .load_or_generate(second_hash, &mut i2pr_crypto::OsRng)
+            .unwrap();
+        let second_addr = second_listener.local_addr();
+        let second_bytes = crate::router_i2np::generate_controlled_ntcp2_router_info(
+            &second,
+            second_addr.ip(),
+            second_addr.port(),
+            2,
+            &second_keys,
+        )
+        .unwrap();
+        let second_info = i2pr_proto::RouterInfo::decode(
+            &second_bytes,
+            i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .unwrap();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let second_record = i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            second_info,
+            None,
+            ValidationContext::new(Date::from_millis(now_ms)),
+        )
+        .unwrap();
+        let _ = bootstrap.lock().unwrap().store_mut().insert(second_record);
+        let second_incoming = tokio::time::timeout(Duration::from_secs(35), second_listener.next())
+            .await
+            .unwrap()
+            .expect("second real dial before graceful cutoff");
+        lifecycle.request_graceful();
+        let (second_incoming, second_handshake) = tokio::time::timeout(
+            Duration::from_secs(5),
+            runtime.authenticate_inbound(
+                second_incoming,
+                Ntcp2ResponderIdentity::new(
+                    second_keys.transport().key().secret_bytes(),
+                    second_hash,
+                    *second_keys.transport().iv(),
+                    2,
+                    &second_bytes,
+                ),
+                &token,
+            ),
+        )
+        .await
+        .unwrap()
+        .expect("complete already-started handshake");
+        let mut rejected = runtime
+            .promote_authenticated_inbound(&scope, second_incoming, second_handshake, 2)
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !rejected.snapshot().closed {
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(100),
+                    rejected.recv_i2np_messages(&token),
+                )
+                .await;
+            }
+        })
+        .await
+        .expect("post-cutoff authenticated socket must close");
+        assert!(
+            !link.snapshot().closed,
+            "existing authenticated link is preserved"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_secs(17), second_listener.next())
+                .await
+                .is_err(),
+            "periodic worker cannot redial after graceful cutoff"
+        );
+        assert!(
+            !link.snapshot().closed,
+            "existing link remains throughout the next cadence"
+        );
+        second_listener.shutdown();
         link.close();
         listener.shutdown();
         token.cancel(i2pr_runtime::CancellationReason::TestHarnessTeardown);

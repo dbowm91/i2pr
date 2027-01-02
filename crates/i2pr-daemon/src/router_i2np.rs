@@ -1657,6 +1657,7 @@ pub(crate) struct Ntcp2RouterDeliveryRegistry {
     links: Arc<Mutex<HashMap<(PeerId, LinkId), Ntcp2RouterLinkRoute>>>,
     pending_lookups: Arc<Mutex<PendingLookupMap>>,
     dial_requests: Arc<Mutex<Option<tokio::sync::mpsc::Sender<PeerId>>>>,
+    dial_admission: Option<Arc<AtomicBool>>,
     peer_state: Arc<Mutex<HashMap<PeerId, PeerNtcp2DeliveryState>>>,
 }
 
@@ -1681,6 +1682,25 @@ impl Ntcp2RouterDeliveryRegistry {
         Self {
             lookup_owner,
             ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_dial_admission(mut self, admission: Arc<AtomicBool>) -> Self {
+        self.dial_admission = Some(admission);
+        self
+    }
+
+    fn outbound_dial_admitted(&self) -> bool {
+        self.dial_admission
+            .as_ref()
+            .is_none_or(|admission| admission.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn cancel_outbound_dial(&self, peer: PeerId) {
+        if let Ok(mut peers) = self.peer_state.lock()
+            && let Some(state) = peers.get_mut(&peer)
+        {
+            state.ntcp2_dial_pending = false;
         }
     }
 
@@ -1774,6 +1794,10 @@ impl Ntcp2RouterDeliveryRegistry {
     /// may coalesce by rejecting overflow; callers still receive the original
     /// `NoActiveSession` result and can retry after link establishment.
     pub(crate) fn request_outbound_dial(&self, peer: PeerId) -> bool {
+        if !self.outbound_dial_admitted() {
+            self.cancel_outbound_dial(peer);
+            return false;
+        }
         let Ok(requests) = self.dial_requests.lock() else {
             return false;
         };
@@ -1861,7 +1885,7 @@ impl Ntcp2RouterDeliveryRegistry {
         link_id: LinkId,
         sender: tokio::sync::mpsc::Sender<Ntcp2RouterDeliveryMessage>,
     ) -> bool {
-        self.register_link(peer, link_id, sender, true)
+        self.outbound_dial_admitted() && self.register_link(peer, link_id, sender, true)
     }
 
     fn register_link(
@@ -5094,7 +5118,9 @@ mod tests {
             .expect("controlled SSU2 identity");
         let runtime = Ssu2RuntimeService::new(Ssu2RuntimeConfig::default(), identity)
             .expect("runtime-neutral SSU2 service");
-        let registry = Ntcp2RouterDeliveryRegistry::default();
+        let lifecycle = crate::service_lifecycle::ServiceLifecycleController::new();
+        let registry = Ntcp2RouterDeliveryRegistry::default()
+            .with_dial_admission(lifecycle.admit_new_sessions_flag());
         let (dial_sender, mut dial_receiver) = tokio::sync::mpsc::channel(1);
         assert!(registry.attach_dial_request_sender(dial_sender));
         let delivery = RouterDeliveryService::new(runtime);
@@ -5128,6 +5154,24 @@ mod tests {
             "a subsequent product request uses the newly admitted route"
         );
         assert!(dial_receiver.try_recv().is_err());
+        assert!(receiver.recv().await.is_some());
+
+        let pending_peer = PeerId::from_hash(Hash::from_bytes([0x4b; 32]));
+        assert!(registry.set_ntcp2_dial_pending(pending_peer, true));
+        lifecycle.request_graceful();
+        assert!(!registry.request_outbound_dial(pending_peer));
+        assert!(!registry.ntcp2_dial_pending(pending_peer));
+        assert!(!registry.ntcp2_dial_failed(pending_peer));
+        assert!(dial_receiver.try_recv().is_err());
+        let (denied, _denied_rx) = tokio::sync::mpsc::channel(1);
+        assert!(!registry.register_outbound(pending_peer, LinkId::new(23).unwrap(), denied));
+        assert_eq!(
+            delivery.deliver_with_transport(send(), &cancellation),
+            (
+                RouterDeliveryOutcome::Accepted,
+                Some(RouterDeliveryTransport::Ntcp2(link_id))
+            ),
+        );
         assert!(receiver.recv().await.is_some());
     }
 
