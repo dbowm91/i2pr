@@ -101,7 +101,7 @@ pub enum RegistryError {
     OutboundFull,
     /// The registry reached its inbound capacity.
     InboundFull,
-    /// The supplied slot is already bound to an outbound role.
+    /// The supplied outbound slot is already bound to a local role.
     DuplicateOutbound(TunnelSlot),
     /// The supplied local receive tunnel id is already bound to an
     /// inbound role.
@@ -246,7 +246,7 @@ impl DataPlaneRegistry {
         established: EstablishedTunnel,
         expires_at_ms: u64,
     ) -> Result<&OutboundGatewayRole, RegistryError> {
-        if self.outbound.contains_key(&slot) {
+        if self.outbound.contains_key(&slot) || self.inbound_slot_to_receive.contains_key(&slot) {
             return Err(RegistryError::DuplicateOutbound(slot));
         }
         if self.outbound.len() >= self.capacity.outbound as usize {
