@@ -441,9 +441,9 @@ fn a_matching_authenticated_response_refreshes_the_pair_and_advances_the_success
 fn a_response_carrying_an_unmatched_id_is_not_credited() {
     let mut coordinator = coordinator();
     let mut scheduler = scheduler_with_one_pair();
-    drive_first_test(&mut scheduler);
+    let probe_message_id = drive_first_test(&mut scheduler);
 
-    let unmatched = LIVENESS_PROBE_MESSAGE_ID_BASE.saturating_add(0x100);
+    let unmatched = probe_message_id ^ 1;
     let inbound = delivery_status_inbound(unmatched, NOW_MS);
     let outcome = route_inbound_with_liveness(&mut coordinator, &mut scheduler, &inbound, NOW_MS)
         .expect("the inbound route must succeed");

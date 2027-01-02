@@ -5169,8 +5169,7 @@ mod plan_504_tests {
             else {
                 panic!("probe due");
             };
-            assert_eq!(probe_message_id, status.message_id);
-            (scheduler, test_id)
+            (scheduler, test_id, probe_message_id)
         };
         let ticket = |rx| {
             crate::router_i2np::RouterDeliveryTicket::from_receiver(
@@ -5180,7 +5179,7 @@ mod plan_504_tests {
             )
         };
         let now = NOW_MS + crate::tunnel_liveness::FIRST_LIVENESS_DELAY_MS + 1;
-        let (mut scheduler, id) = new_probe();
+        let (mut scheduler, id, probe_message_id) = new_probe();
         let (first_tx, first_rx) = tokio::sync::oneshot::channel();
         let (second_tx, second_rx) = tokio::sync::oneshot::channel();
         scheduler.attach_writer_receipts(
@@ -5221,7 +5220,7 @@ mod plan_504_tests {
         // A local writer refusal, an unknown completion, and a pending writer
         // reaching its deadline all abandon rather than penalize the peer.
         for outcome in [Some(false), None] {
-            let (mut scheduler, id) = new_probe();
+            let (mut scheduler, id, probe_message_id) = new_probe();
             let (tx, rx) = tokio::sync::oneshot::channel();
             scheduler.attach_writer_receipts(
                 id,
@@ -5251,7 +5250,7 @@ mod plan_504_tests {
             assert_eq!(scheduler.counters().successful_responses, 0);
             assert_eq!(scheduler.counters().missed_responses, 0);
         }
-        let (mut scheduler, id) = new_probe();
+        let (mut scheduler, id, _) = new_probe();
         scheduler.attach_writer_receipts(
             id,
             super::BuildDeliverySet {
@@ -5264,7 +5263,7 @@ mod plan_504_tests {
         assert_eq!(scheduler.pending_tests(), 0);
         assert_eq!(scheduler.counters().writer_unproven_probes, 1);
 
-        let (mut scheduler, id) = new_probe();
+        let (mut scheduler, id, _) = new_probe();
         let (first_tx, first_rx) = tokio::sync::oneshot::channel();
         let (second_tx, second_rx) = tokio::sync::oneshot::channel();
         scheduler.attach_writer_receipts(
@@ -5283,7 +5282,7 @@ mod plan_504_tests {
         assert_eq!(scheduler.counters().writer_confirmed_probes, 0);
         assert_eq!(scheduler.counters().missed_responses, 0);
 
-        let (mut scheduler, id) = new_probe();
+        let (mut scheduler, id, _) = new_probe();
         let (_tx, rx) = tokio::sync::oneshot::channel();
         scheduler.attach_writer_receipts(
             id,

@@ -45,9 +45,11 @@
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
 
 use i2pr_proto::Hash;
 use i2pr_runtime::Ssu2InboundI2np;
+use rand_core::{OsRng, TryRngCore};
 use thiserror::Error;
 
 use i2pr_tunnel::identity::TunnelId;
@@ -68,7 +70,7 @@ pub const REPEAT_LIVENESS_INTERVAL_MS: u64 = 60_000;
 /// ceiling stays safely below the canonical two-minute idle
 /// deletion boundary.
 pub const LIVENESS_RESPONSE_TIMEOUT_MS: u64 = 60_000;
-/// The first identifier the scheduler hands to a probe.
+/// The start of the locally reserved high-half identifier space.
 ///
 /// The identifier is the value the remote echoes in the
 /// `DeliveryStatus` body. Local tunneled LS2 publication reply tokens
@@ -83,6 +85,12 @@ pub const MAX_PENDING_LIVENESS_TESTS: usize = 16;
 /// Hard ceiling on the number of active pairs the scheduler
 /// tracks.
 pub const MAX_LIVENESS_PAIRS: usize = 8;
+/// Retain issued IDs while the receive role exists, plus the response
+/// freshness horizon after its observed disappearance.
+const PROBE_ID_RETENTION: Duration =
+    Duration::from_millis(crate::router_i2np::MAX_ROUTER_I2NP_FUTURE_MS);
+const MAX_PROBE_ID_RESERVATIONS: usize = 256;
+const MAX_PROBE_ID_DRAWS: usize = 32;
 
 /// Configuration for the liveness scheduler.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,6 +202,10 @@ pub struct LivenessCounters {
     pub writer_confirmed_probes: u64,
     /// Live probes abandoned for local write refusal, unknown completion or expiry.
     pub writer_unproven_probes: u64,
+    /// Probe allocations withheld because safe correlation IDs were unavailable.
+    pub identifier_refusals: u64,
+    /// Issued identifiers retained against reuse.
+    pub reserved_identifiers: usize,
     /// Successful responses the scheduler received.
     pub successful_responses: u64,
     /// Missed responses the scheduler expired.
@@ -288,6 +300,12 @@ impl std::fmt::Debug for PendingProbeWrite {
     }
 }
 
+#[derive(Debug)]
+struct ProbeIdReservation {
+    inbound_slot: TunnelSlot,
+    absent_since: Option<Instant>,
+}
+
 /// Daemon-owned creator-side tunnel liveness scheduler.
 #[derive(Debug)]
 pub struct TunnelLivenessScheduler {
@@ -295,7 +313,7 @@ pub struct TunnelLivenessScheduler {
     pairs: BTreeMap<TunnelSlot, PairState>,
     pending: BTreeMap<LivenessTestId, PendingTest>,
     next_test_id: u64,
-    next_probe_message_id: u32,
+    probe_ids: BTreeMap<u32, ProbeIdReservation>,
     counters: LivenessCounters,
     now_ms: u64,
 }
@@ -308,7 +326,7 @@ impl TunnelLivenessScheduler {
             pairs: BTreeMap::new(),
             pending: BTreeMap::new(),
             next_test_id: 1,
-            next_probe_message_id: LIVENESS_PROBE_MESSAGE_ID_BASE,
+            probe_ids: BTreeMap::new(),
             counters: LivenessCounters::default(),
             now_ms: 0,
         }
@@ -323,6 +341,7 @@ impl TunnelLivenessScheduler {
     pub fn counters(&self) -> LivenessCounters {
         let mut snapshot = self.counters;
         snapshot.pending = self.pending.len();
+        snapshot.reserved_identifiers = self.probe_ids.len();
         snapshot.active_pairs = self.pairs.len();
         snapshot.unproven_pairs = self.pairs.values().filter(|pair| !pair.proven).count();
         snapshot
@@ -641,7 +660,11 @@ impl TunnelLivenessScheduler {
                     active_pairs: self.pairs.len(),
                 };
             }
-            let Some(probe_message_id) = self.allocate_probe_message_id() else {
+            let Some(probe_message_id) =
+                self.allocate_probe_message_id(pair.inbound_slot, || OsRng.try_next_u32().ok())
+            else {
+                self.counters.identifier_refusals =
+                    self.counters.identifier_refusals.saturating_add(1);
                 return LivenessAction::Idle {
                     active_pairs: self.pairs.len(),
                 };
@@ -830,35 +853,51 @@ impl TunnelLivenessScheduler {
         LivenessTestId(value)
     }
 
-    /// Allocates the identifier the next probe carries in its
-    /// `DeliveryStatus` body.
-    ///
-    /// The identifier must be nonzero (zero is not a
-    /// usable I2NP message id) and must not collide with a probe
-    /// that is still pending, otherwise a response could not be
-    /// attributed to one specific test. The scan is bounded by the
-    /// pending-table ceiling, so the loop always terminates.
-    fn allocate_probe_message_id(&mut self) -> Option<u32> {
-        let mut candidate = self.next_probe_message_id;
-        for _ in 0..=MAX_PENDING_LIVENESS_TESTS {
-            if candidate >= LIVENESS_PROBE_MESSAGE_ID_BASE
-                && !self
+    /// Never reuse an issued identifier while its actual receive role remains
+    /// installed. A reappearing slot resets the monotonic absence interval.
+    pub(crate) fn reap_probe_reservations(
+        &mut self,
+        registry: &i2pr_tunnel::data_plane_registry::DataPlaneRegistry,
+        now: Instant,
+    ) {
+        self.probe_ids.retain(|id, reservation| {
+            if registry.has_inbound_slot(reservation.inbound_slot) {
+                reservation.absent_since = None;
+                return true;
+            }
+            let absent_since = *reservation.absent_since.get_or_insert(now);
+            let expired = now
+                .checked_duration_since(absent_since)
+                .is_some_and(|elapsed| elapsed >= PROBE_ID_RETENTION);
+            !expired
+                || self
                     .pending
                     .values()
-                    .any(|test| test.probe_message_id == candidate)
+                    .any(|test| test.probe_message_id == *id)
+        });
+    }
+
+    /// Reserve an unpredictable high-half token before exposing the action.
+    /// No live or retained token may be evicted to satisfy an allocation.
+    fn allocate_probe_message_id(
+        &mut self,
+        inbound_slot: TunnelSlot,
+        mut draw: impl FnMut() -> Option<u32>,
+    ) -> Option<u32> {
+        if self.probe_ids.len() >= MAX_PROBE_ID_RESERVATIONS {
+            return None;
+        }
+        for _ in 0..MAX_PROBE_ID_DRAWS {
+            let candidate = draw()? | LIVENESS_PROBE_MESSAGE_ID_BASE;
+            if let std::collections::btree_map::Entry::Vacant(entry) =
+                self.probe_ids.entry(candidate)
             {
-                self.next_probe_message_id = if candidate == u32::MAX {
-                    LIVENESS_PROBE_MESSAGE_ID_BASE
-                } else {
-                    candidate + 1
-                };
+                entry.insert(ProbeIdReservation {
+                    inbound_slot,
+                    absent_since: None,
+                });
                 return Some(candidate);
             }
-            candidate = if candidate == u32::MAX {
-                LIVENESS_PROBE_MESSAGE_ID_BASE
-            } else {
-                candidate + 1
-            };
         }
         None
     }
@@ -1029,13 +1068,172 @@ mod tests {
                 assert_eq!(outbound_slot, TunnelSlot::from_raw(1));
                 assert_eq!(inbound_slot, TunnelSlot::from_raw(2));
                 assert_eq!(test_id.get(), 1);
-                // The probe identifier lives in the liveness
-                // half of the identifier space, so it can never
-                // collide with a NetDB publication reply token.
-                assert_eq!(probe_message_id, LIVENESS_PROBE_MESSAGE_ID_BASE);
+                assert!(probe_message_id >= LIVENESS_PROBE_MESSAGE_ID_BASE);
+                assert_eq!(scheduler.counters().reserved_identifiers, 1);
             }
             other => panic!("expected SendTest, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn probe_identifier_draws_are_bounded_and_never_evict_reserved_ids() {
+        let mut scheduler = TunnelLivenessScheduler::new(LivenessConfig::default());
+        let role = TunnelSlot::from_raw(2);
+        let first = scheduler
+            .allocate_probe_message_id(role, || Some(0))
+            .unwrap();
+        assert_eq!(first, LIVENESS_PROBE_MESSAGE_ID_BASE);
+        let mut draws = 0;
+        let second = scheduler
+            .allocate_probe_message_id(role, || {
+                draws += 1;
+                Some(if draws == 1 { first } else { 7 })
+            })
+            .unwrap();
+        assert_eq!(draws, 2);
+        assert_eq!(second, LIVENESS_PROBE_MESSAGE_ID_BASE | 7);
+        draws = 0;
+        assert_eq!(
+            scheduler.allocate_probe_message_id(role, || {
+                draws += 1;
+                Some(first)
+            }),
+            None
+        );
+        assert_eq!(draws, MAX_PROBE_ID_DRAWS);
+        assert_eq!(scheduler.allocate_probe_message_id(role, || None), None);
+        let mut draw = 100;
+        while scheduler.probe_ids.len() < MAX_PROBE_ID_RESERVATIONS {
+            scheduler
+                .allocate_probe_message_id(role, || {
+                    draw += 1;
+                    Some(draw)
+                })
+                .unwrap();
+        }
+        assert_eq!(
+            scheduler.allocate_probe_message_id(role, || panic!("full must not draw")),
+            None
+        );
+        assert!(scheduler.probe_ids.contains_key(&first));
+        scheduler.advance_time(1_000);
+        scheduler
+            .register_pair(TunnelSlot::from_raw(1), role)
+            .unwrap();
+        scheduler.advance_time(1_000 + FIRST_LIVENESS_DELAY_MS + 1);
+        assert!(matches!(scheduler.drive(), LivenessAction::Idle { .. }));
+        let counters = scheduler.counters();
+        assert_eq!(counters.reserved_identifiers, MAX_PROBE_ID_RESERVATIONS);
+        assert_eq!(counters.identifier_refusals, 1);
+        assert_eq!(counters.tests_sent, 0);
+        assert_eq!(counters.missed_responses, 0);
+    }
+
+    #[test]
+    fn probe_ids_wait_for_actual_role_absence_and_monotonic_retention() {
+        use i2pr_tunnel::build_crypto::LayerKeys;
+        use i2pr_tunnel::data_plane_registry::{DataPlaneCapacity, DataPlaneRegistry};
+        use i2pr_tunnel::established::{
+            EstablishedHop, EstablishedNextHop, EstablishedRole, EstablishedTunnel,
+        };
+        use i2pr_tunnel::identity::{TunnelDirection, TunnelPeer};
+
+        let mut scheduler = TunnelLivenessScheduler::new(LivenessConfig::default());
+        let mut registry = DataPlaneRegistry::new(DataPlaneCapacity::new(2, 2));
+        let slot = TunnelSlot::from_raw(2);
+        let local = TunnelId::new(0x902).unwrap();
+        let gateway = TunnelId::new(0x901).unwrap();
+        let gateway_peer = TunnelPeer::from_hash(Hash::from_bytes([1; 32]));
+        let activate = |registry: &mut DataPlaneRegistry| {
+            let tunnel = EstablishedTunnel::new(
+                TunnelDirection::Inbound,
+                local,
+                vec![EstablishedHop::with_next(
+                    gateway_peer,
+                    EstablishedRole::InboundGateway,
+                    gateway,
+                    LayerKeys::new([1; 32], [2; 32], [3; 32]),
+                    EstablishedNextHop::new(
+                        TunnelPeer::from_hash(Hash::from_bytes([4; 32])),
+                        local,
+                    ),
+                )],
+                0,
+                Some((gateway_peer, gateway)),
+                Some(local),
+            )
+            .unwrap();
+            registry
+                .activate_inbound(slot, tunnel, 16, 4096, 60_000, 0, 60_000)
+                .unwrap();
+        };
+        activate(&mut registry);
+        scheduler.advance_time(1_000);
+        let outbound = TunnelSlot::from_raw(1);
+        scheduler.register_pair(outbound, slot).unwrap();
+        scheduler.advance_time(1_000 + FIRST_LIVENESS_DELAY_MS + 1);
+        let LivenessAction::SendTest {
+            test_id,
+            probe_message_id: token,
+            ..
+        } = scheduler.drive()
+        else {
+            panic!("due probe")
+        };
+        let start = Instant::now();
+        // Scheduler removal is not actual role removal. Neither age nor wall
+        // clock jumps allow ID reuse while the role remains installed.
+        scheduler.unregister_pair(outbound);
+        assert_eq!(scheduler.pending_tests(), 0);
+        scheduler.advance_time(u64::MAX);
+        scheduler.reap_probe_reservations(&registry, start + PROBE_ID_RETENTION * 2);
+        assert!(scheduler.probe_ids.contains_key(&token));
+        assert_eq!(
+            scheduler.allocate_probe_message_id(slot, || Some(token)),
+            None
+        );
+        assert!(registry.remove_inbound(local).is_some());
+        let absent = start + PROBE_ID_RETENTION * 2;
+        scheduler.reap_probe_reservations(&registry, absent);
+        scheduler.advance_time(0);
+        scheduler.reap_probe_reservations(&registry, start);
+        scheduler.reap_probe_reservations(
+            &registry,
+            absent + PROBE_ID_RETENTION - Duration::from_millis(1),
+        );
+        assert!(scheduler.probe_ids.contains_key(&token));
+        activate(&mut registry);
+        scheduler.reap_probe_reservations(&registry, absent + PROBE_ID_RETENTION);
+        assert!(scheduler.probe_ids.contains_key(&token));
+        assert!(registry.remove_inbound(local).is_some());
+        let reabsent = absent + PROBE_ID_RETENTION;
+        scheduler.reap_probe_reservations(&registry, reabsent);
+        scheduler.reap_probe_reservations(
+            &registry,
+            reabsent + PROBE_ID_RETENTION - Duration::from_millis(1),
+        );
+        assert!(scheduler.probe_ids.contains_key(&token));
+        // Pending state also prevents removal, even with an inconsistent
+        // far-back wall clock. The retained ID is never silently evicted.
+        scheduler.pending.insert(
+            test_id,
+            PendingTest {
+                outbound_slot: outbound,
+                inbound_slot: slot,
+                deadline_ms: u64::MAX,
+                probe_message_id: token,
+                writer: None,
+            },
+        );
+        scheduler.reap_probe_reservations(&registry, reabsent + PROBE_ID_RETENTION);
+        assert!(scheduler.probe_ids.contains_key(&token));
+        scheduler.abandon_test(test_id);
+        scheduler.reap_probe_reservations(&registry, reabsent + PROBE_ID_RETENTION);
+        assert!(!scheduler.probe_ids.contains_key(&token));
+        assert_eq!(
+            scheduler.allocate_probe_message_id(slot, || Some(token)),
+            Some(token)
+        );
     }
 
     #[test]

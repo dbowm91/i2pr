@@ -350,6 +350,11 @@ impl DataPlaneRegistry {
         self.inbound_receive_to_slot.get(&local_receive).copied()
     }
 
+    /// Returns whether an inbound slot is still installed, even if expired.
+    pub fn has_inbound_slot(&self, slot: TunnelSlot) -> bool {
+        self.inbound_slot_to_receive.contains_key(&slot)
+    }
+
     /// Returns the outbound first hop router hash and receive
     /// tunnel id bound to the supplied slot.
     pub fn outbound_first_hop(&self, slot: TunnelSlot) -> Option<(i2pr_proto::Hash, TunnelId)> {

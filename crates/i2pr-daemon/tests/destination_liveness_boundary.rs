@@ -140,8 +140,11 @@ const UNPROVEN_PAIR_GATE: &str = "pair.proven &&";
 /// require the expected inbound role and reject direct or stale correlations.
 const LIVENESS_ROLE_BOUND_GUARD_SHA256: &str =
     "3bd66b7b35deb4192918ea9978e4ba8b90c0470f8faea9d166eb9fed638f1221";
-const LIVENESS_ROLE_BOUND_LANE_SHA256: &str =
-    "b294b9cab6df8648151a81787afdf130779fde73c192d9c78ea56dc5f49774e1";
+/// The role-bound lane (b294b9cab6df8648151a81787afdf130779fde73c192d9c78ea56dc5f49774e1)
+/// used a fixed unmatched identifier. The randomized-ID successor flips one
+/// bit of the issued identifier instead, preserving the same negative witness.
+const LIVENESS_RANDOM_ID_LANE_SHA256: &str =
+    "14c7688791cbc2ea51dc0733f6e28d161e9d214c1bcb24a342a0904e1f7b2b6a";
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -552,8 +555,8 @@ fn the_role_bound_successor_guard_and_lane_are_byte_identical() {
         sha256_hex(&bytes_of(
             "crates/i2pr-daemon/tests/tunnel_liveness_live.rs"
         )),
-        LIVENESS_ROLE_BOUND_LANE_SHA256,
-        "the role-bound successor lane must stay byte-identical"
+        LIVENESS_RANDOM_ID_LANE_SHA256,
+        "the randomized-ID successor lane must stay byte-identical"
     );
 }
 

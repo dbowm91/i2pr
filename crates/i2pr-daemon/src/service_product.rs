@@ -4001,6 +4001,9 @@ impl ServiceProduct {
         self.inner
             .liveness
             .settle_writer_receipts(&self.inner.coordinator, now_ms);
+        self.inner
+            .liveness
+            .reap_probe_reservations(self.inner.coordinator.registry(), std::time::Instant::now());
         self.inner.liveness.advance_time(now_ms);
         for _ in 0..MAX_LIVENESS_DRIVES_PER_TICK {
             match self.inner.liveness.drive() {
