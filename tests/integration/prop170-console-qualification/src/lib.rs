@@ -6,11 +6,11 @@ mod donor;
 mod wire;
 
 use i2pr_i2pcontrol_client::{
-    Client, ClientError, Next, ReadIntent, ReadReply, RouterField, WireRequest,
+    Client, EndpointIntent, OverviewExchange as Exchange, OverviewField as Field, OverviewResult,
+    OverviewTransport as Transport, OverviewTransportError as TransportError,
+    OverviewValue as Value, WireRequest,
 };
 use std::collections::VecDeque;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -24,44 +24,16 @@ const STALE: Duration = Duration::from_secs(20);
 const BACKOFF: Duration = Duration::from_secs(1);
 const DEADLINE: Duration = Duration::from_secs(2);
 const DRAIN: Duration = Duration::from_millis(250);
-const MAX_TEXT: usize = 128;
-const MAX_EXCHANGES: usize = 4;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Field {
-    Version,
-    Uptime,
-    Status,
-    NetworkStatus,
-    KnownPeers,
-    ActivePeers,
-}
-impl Field {
-    const fn index(self) -> usize {
-        match self {
-            Self::Version => 0,
-            Self::Uptime => 1,
-            Self::Status => 2,
-            Self::NetworkStatus => 3,
-            Self::KnownPeers => 4,
-            Self::ActivePeers => 5,
-        }
+fn index(field: Field) -> usize {
+    match field {
+        Field::Version => 0,
+        Field::Uptime => 1,
+        Field::Status => 2,
+        Field::NetworkStatus => 3,
+        Field::KnownPeers => 4,
+        Field::ActivePeers => 5,
     }
-    const fn selector(self) -> RouterField {
-        match self {
-            Self::Version => RouterField::Version,
-            Self::Uptime => RouterField::Uptime,
-            Self::Status => RouterField::Status,
-            Self::NetworkStatus => RouterField::NetworkStatus,
-            Self::KnownPeers => RouterField::KnownPeers,
-            Self::ActivePeers => RouterField::ActivePeers,
-        }
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Value {
-    Text(String),
-    Integer(i64),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disposition {
@@ -193,7 +165,7 @@ impl Cache {
             self.0.stop.notify_one();
             return View::Status(Disposition::Unavailable);
         };
-        let index = field.index();
+        let index = index(field);
         let slot = &mut shared.slots[index];
         if slot
             .previous
@@ -246,63 +218,27 @@ impl Cache {
 }
 
 // Neither wire bytes, responses, credentials, nor the transport itself are in Cache.
-#[derive(Clone, Copy)]
-struct TransportError;
-type Exchange<'a> =
-    Pin<Box<dyn Future<Output = Result<Zeroizing<Vec<u8>>, TransportError>> + Send + 'a>>;
-trait Transport: Send + 'static {
-    fn exchange<'a>(&'a mut self, request: &'a WireRequest) -> Exchange<'a>;
-}
 enum Outcome {
     Value(Value),
     Failure(Disposition),
     Cancelled,
 }
-fn classify(error: ClientError) -> Disposition {
-    match error {
-        ClientError::UnsupportedMethod | ClientError::UnsupportedApi => Disposition::Unsupported,
-        ClientError::Unavailable => Disposition::Unavailable,
-        _ => Disposition::Failed,
-    }
-}
-fn project(field: Field, reply: ReadReply) -> Outcome {
-    let mut result = reply.into_result();
-    let Some(raw) = result.remove(field.selector().key()) else {
-        return Outcome::Failure(Disposition::Unknown);
-    };
-    let val = match field {
-        Field::Version | Field::Status => raw
-            .as_str()
-            .filter(|s| !s.is_empty() && s.len() <= MAX_TEXT && !s.chars().any(char::is_control))
-            .map(|s| Value::Text(s.to_owned())),
-        _ => raw.as_i64().filter(|v| *v >= 0).map(Value::Integer),
-    };
-    val.map_or(Outcome::Failure(Disposition::Unknown), Outcome::Value)
-}
+
 async fn transact<T: Transport>(client: &mut Client, transport: &mut T, field: Field) -> Outcome {
-    let mut request = match client.begin(ReadIntent::RouterInfo(field.selector())) {
-        Ok(wire) => wire,
-        Err(error) => return Outcome::Failure(classify(error)),
-    };
-    for _ in 0..MAX_EXCHANGES {
-        let body = match transport.exchange(&request).await {
-            Ok(body) => body,
-            Err(_) => return Outcome::Failure(Disposition::Failed),
-        };
-        match client.complete(&body) {
-            Ok(Next::Send(wire)) => request = wire,
-            Ok(Next::Returned(reply)) => return project(field, reply),
-            Err(error) => return Outcome::Failure(classify(error)),
-        }
+    match client.read_overview(transport, field).await {
+        OverviewResult::Returned(value) => Outcome::Value(value),
+        OverviewResult::Unknown => Outcome::Failure(Disposition::Unknown),
+        OverviewResult::Unavailable => Outcome::Failure(Disposition::Unavailable),
+        OverviewResult::Unsupported => Outcome::Failure(Disposition::Unsupported),
+        OverviewResult::Failed => Outcome::Failure(Disposition::Failed),
     }
-    Outcome::Failure(Disposition::Failed)
 }
 
 fn next(core: &Core) -> Option<Ticket> {
     let mut shared = core.lock();
     let now = shared.sample()?;
     while let Some(ticket) = shared.queue.pop_front() {
-        let slot = &mut shared.slots[ticket.field.index()];
+        let slot = &mut shared.slots[index(ticket.field)];
         if !matches!(slot.state, State::Queued(t) if t == ticket) {
             continue;
         }
@@ -320,7 +256,7 @@ fn settle(core: &Core, ticket: Ticket, outcome: Outcome) -> bool {
     let Some(now) = shared.sample() else {
         return false;
     };
-    let slot = &mut shared.slots[ticket.field.index()];
+    let slot = &mut shared.slots[index(ticket.field)];
     if !matches!(slot.state, State::Active(t) if t == ticket) {
         return false;
     }
@@ -397,7 +333,7 @@ pub enum Shutdown {
     Failed,
 }
 impl Owner {
-    fn spawn<T: Transport>(client: Client, transport: T) -> (Cache, Self) {
+    fn spawn<T: Transport + 'static>(client: Client, transport: T) -> (Cache, Self) {
         let core = Arc::new(Core {
             state: Mutex::new(Shared::new()),
             wake: Notify::new(),
@@ -442,7 +378,6 @@ impl Drop for Owner {
 
 mod tests {
     use super::*;
-    use i2pr_i2pcontrol_client::EndpointIntent;
     use serde_json::{Value as Json, json};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll, Waker};
@@ -450,6 +385,8 @@ mod tests {
     use tokio::task::yield_now;
     use tokio::time::{advance, timeout};
 
+    const MAX_TEXT: usize = 128;
+    const MAX_EXCHANGES: usize = 4;
     const PASSWORD: &str = "fixture-password";
     const TOKEN: &str = "fixture-token";
     const FIELDS: [Field; COUNT] = [
@@ -515,8 +452,13 @@ mod tests {
         stats: Arc<Stats>,
     }
     impl Transport for Fixture {
-        fn exchange<'a>(&'a mut self, request: &'a WireRequest) -> Exchange<'a> {
+        fn exchange<'a>(
+            &'a mut self,
+            endpoint: &'a EndpointIntent,
+            request: &'a WireRequest,
+        ) -> Exchange<'a> {
             Box::pin(async move {
+                assert_eq!(endpoint.address(), "127.0.0.1:7650".parse().unwrap());
                 let _flight = Flight::new(self.stats.clone());
                 // The fixture's transport validates exact real client wire only here.
                 let wire: Json = serde_json::from_slice(request.bytes()).expect("fixture decode");

@@ -19,11 +19,14 @@ cargo deny --locked --manifest-path tests/integration/prop170-console-qualificat
 
 ## Evidence
 
-- 13 worker tests: six typed overview selectors, bounded coalescing and a
+- 13 worker tests: the production client's typed overview API and six
+  scalar selectors, bounded coalescing and a
   single owner, bounded authentication/re-authentication and read exchanges,
   shared absolute deadlines, cancellation and cache-generation fencing,
   monotonic freshness/stale expiry, incomplete or unsupported projections.
-  These tests use deterministic synthetic transports.
+  These tests use deterministic synthetic transports. The worker owns the
+  absolute timeout and cache, while the reusable production client owns the
+  read transaction and its cancellation guard.
 - 7 HTTPS tests: explicit disposable CA and logical-name verification,
   loopback-only physical endpoint, no credential before verified TLS, no
   retry/downgrade/proxy/connection reuse. An exact 16 KiB bounded delimiter
