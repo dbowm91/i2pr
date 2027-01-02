@@ -46,6 +46,7 @@ pub mod netdb_seam;
 pub mod netdb_tunnels;
 mod news;
 pub mod ntcp2_activation;
+mod ntcp2_committed;
 mod ntcp2_inbound_log;
 pub mod outbound_lookup;
 pub mod outbound_secret;
@@ -197,7 +198,7 @@ fn resolve_outbound_dial_candidates(
 fn spawn_controlled_request_driven_lookup(
     children: &i2pr_runtime::ChildScope,
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
-    mut local_router_info: tokio::sync::watch::Receiver<Option<Arc<Vec<u8>>>>,
+    mut committed_router_info: tokio::sync::watch::Receiver<i2pr_runtime::Ssu2CommittedRouterInfo>,
     delivery: crate::router_i2np::RouterDeliveryService,
     registry: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
     maximum_pending: usize,
@@ -210,9 +211,10 @@ fn spawn_controlled_request_driven_lookup(
             return Ok(());
         };
         let local_info_deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-        let local_router_info = loop {
-            if let Some(info) = local_router_info.borrow_and_update().as_ref().cloned() {
-                break info;
+        loop {
+            committed_router_info.borrow_and_update();
+            if ntcp2_committed::current_dual_bytes(&committed_router_info).is_some() {
+                break;
             }
             if cancellation.is_cancelled() || tokio::time::Instant::now() >= local_info_deadline {
                 tracing::warn!("controlled request-driven NTCP2 lookup has no published local RouterInfo");
@@ -221,13 +223,14 @@ fn spawn_controlled_request_driven_lookup(
             tokio::select! {
                 biased;
                 _ = cancellation.cancelled() => return Ok(()),
-                changed = local_router_info.changed() => {
+                _ = tokio::time::sleep_until(local_info_deadline) => return Ok(()),
+                changed = committed_router_info.changed() => {
                     if changed.is_err() {
                         return Ok(());
                     }
                 }
             }
-        };
+        }
         // Let the controlled peer finish its stock-initiated StoreJob exchange
         // before this independent outbound-initiator phase. This delay is
         // confined to the opt-in qualification probe; it prevents simultaneous
@@ -237,6 +240,7 @@ fn spawn_controlled_request_driven_lookup(
             _ = cancellation.cancelled() => return Ok(()),
             _ = tokio::time::sleep(Duration::from_secs(15)) => {}
         }
+        let Some(local_router_info) = ntcp2_committed::current_dual_bytes(&committed_router_info) else { return Ok(()); };
         let local_info = i2pr_proto::RouterInfo::decode(
             local_router_info.as_ref(),
             i2pr_proto::MAX_COMMON_STRUCTURE_SIZE,
@@ -299,6 +303,7 @@ fn spawn_controlled_request_driven_lookup(
             tracing::warn!("controlled request-driven NTCP2 lookup has no wall clock");
             return Ok(());
         };
+        let Some(local_router_info) = ntcp2_committed::current_dual_bytes(&committed_router_info) else { return Ok(()); };
         let Ok(message) = crate::router_i2np::build_initiator_database_lookup_probe(
             local_router_info.as_ref(),
             lookup_key,
@@ -1144,6 +1149,9 @@ fn build_daemon_graph_inner(
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
         tokio::sync::watch::channel::<Option<Arc<Vec<u8>>>>(None);
+    let (committed_owner_tx, committed_owner_rx) = tokio::sync::watch::channel::<
+        Option<tokio::sync::watch::Receiver<i2pr_runtime::Ssu2CommittedRouterInfo>>,
+    >(None);
     let (composed_ntcp2_tx, composed_ntcp2_rx) =
         tokio::sync::watch::channel::<Option<std::net::SocketAddr>>(None);
     let ntcp2_ingress = Ntcp2IngressOwner {
@@ -1168,6 +1176,7 @@ fn build_daemon_graph_inner(
                 bootstrap: bootstrap.clone(),
                 ingress: ntcp2_ingress.clone(),
                 local_router_info: local_router_info_tx.clone(),
+                committed_owner: committed_owner_rx,
                 composed_ntcp2_endpoint: composed_ntcp2_tx.clone(),
             },
         )?;
@@ -1188,6 +1197,7 @@ fn build_daemon_graph_inner(
             ntcp2_ingress.delivery.clone(),
             local_router_info_tx,
             local_router_info_rx,
+            committed_owner_tx,
             composed_ntcp2_rx,
             // The peer-profile handle the exploratory build
             // driver selects its peers through and records its
@@ -3297,6 +3307,7 @@ struct Ntcp2ServiceRegistration<'a> {
     bootstrap: Option<Arc<Mutex<bootstrap::Bootstrap>>>,
     ingress: Ntcp2IngressOwner,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
+    committed_owner: ntcp2_committed::CommittedOwnerSlot,
     composed_ntcp2_endpoint: tokio::sync::watch::Sender<Option<std::net::SocketAddr>>,
 }
 
@@ -3316,6 +3327,7 @@ fn register_ntcp2_service(
         bootstrap,
         ingress,
         local_router_info,
+        committed_owner,
         composed_ntcp2_endpoint,
     } = registration;
     use i2pr_runtime::{
@@ -3375,6 +3387,7 @@ fn register_ntcp2_service(
             let ntcp2_delivery = ntcp2_delivery.clone();
             let bootstrap = bootstrap.clone();
             let local_router_info = local_router_info.clone();
+            let committed_owner = committed_owner.clone();
             let composed_ntcp2_endpoint = composed_ntcp2_endpoint.clone();
             let controlled_dual_transport = controlled_dual_transport;
             let send_initiator_lookup_probe = send_initiator_lookup_probe;
@@ -3595,6 +3608,13 @@ fn register_ntcp2_service(
                 let static_secret =
                     Arc::new(Zeroizing::new(*transport.transport().key().secret_bytes()));
                 let obfuscation_iv = *transport.transport().iv();
+                let committed = dual_transport.then(|| ntcp2_committed::CommittedNtcp2Reader {
+                    owner: committed_owner,
+                    router_hash,
+                    static_public: transport.transport().key().public_bytes(),
+                    endpoint: Some(listener.local_addr()),
+                    iv: Some(obfuscation_iv),
+                });
                 if let Err(result) = signal_running(NTCP2_SERVICE_NAME, &readiness) {
                     listener.shutdown();
                     return result;
@@ -3604,6 +3624,7 @@ fn register_ntcp2_service(
                     let outbound_bootstrap = bootstrap.clone();
                     let outbound_local_info = Arc::clone(&router_info);
                     let mut outbound_local_info_rx = local_router_info_rx.clone();
+                    let outbound_committed = committed.clone();
                     let outbound_static_secret = Arc::clone(&static_secret);
                     let outbound_scope = children.clone();
                     let outbound_cancel = cancellation.clone();
@@ -3762,11 +3783,13 @@ fn register_ntcp2_service(
                             }
                             let static_key =
                                 i2pr_crypto::X25519PrivateKey::from_bytes(**outbound_static_secret);
-                            let local_info = outbound_local_info_rx
-                                .borrow_and_update()
-                                .as_ref()
-                                .map(|info| info.as_ref().clone())
-                                .unwrap_or_else(|| outbound_local_info.as_ref().clone());
+                            let (local_info, committed_record) = if let Some(reader) = &outbound_committed {
+                                let Some(record) = reader.current() else { continue; };
+                                (Arc::clone(&record.encoded), Some(record))
+                            } else {
+                                (outbound_local_info_rx.borrow_and_update().as_ref().cloned()
+                                    .unwrap_or_else(|| Arc::clone(&outbound_local_info)), None)
+                            };
                             let Some(raw_id) = allocate_ntcp2_link_generation() else {
                                 return Ok(());
                             };
@@ -3795,6 +3818,12 @@ fn register_ntcp2_service(
                                     continue;
                                 }
                             };
+                            if let (Some(reader), Some(record)) = (&outbound_committed, &committed_record)
+                                && !reader.still_current(record)
+                            {
+                                link.close();
+                                continue;
+                            }
                             let Some(link_id) = i2pr_transport::LinkId::new(raw_id).ok() else {
                                 link.close();
                                 continue;
@@ -3902,6 +3931,7 @@ fn register_ntcp2_service(
                             let runtime = runtime.clone();
                             let router_info = Arc::clone(&router_info);
                             let mut local_router_info_rx = local_router_info_rx.clone();
+                            let committed = committed.clone();
                             let static_secret = Arc::clone(&static_secret);
                             let task_scope = children.clone();
                             let task_ingress = router_ingress.clone();
@@ -3909,11 +3939,13 @@ fn register_ntcp2_service(
                         let task_delivery = ntcp2_delivery.clone();
                         let task_send_timeout = ntcp2_send_timeout;
                             let _ = children.spawn(move |task_cancel| async move {
-                                let current_router_info = local_router_info_rx
-                                    .borrow_and_update()
-                                    .as_ref()
-                                    .cloned()
-                                    .unwrap_or(router_info);
+                                let (current_router_info, committed_record) = if let Some(reader) = &committed {
+                                    let Some(record) = reader.current() else { return Ok(()); };
+                                    (Arc::clone(&record.encoded), Some(record))
+                                } else {
+                                    (local_router_info_rx.borrow_and_update().as_ref().cloned()
+                                        .unwrap_or(router_info), None)
+                                };
                                 let responder_identity = i2pr_runtime::Ntcp2ResponderIdentity::new(
                                     &static_secret,
                                     router_hash,
@@ -3936,6 +3968,11 @@ fn register_ntcp2_service(
                                         return Ok(());
                                     }
                                 };
+                                if let (Some(reader), Some(record)) = (&committed, &committed_record)
+                                    && !reader.still_current(record)
+                                {
+                                    return Ok(());
+                                }
                                 let peer = i2pr_transport::PeerId::from_hash(
                                     handshake.authenticated.peer().router_hash,
                                 );
@@ -4091,6 +4128,9 @@ fn register_ssu2_service(
     ntcp2_delivery: crate::router_i2np::Ntcp2RouterDeliveryRegistry,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     local_router_info_rx: tokio::sync::watch::Receiver<Option<Arc<Vec<u8>>>>,
+    committed_owner: tokio::sync::watch::Sender<
+        Option<tokio::sync::watch::Receiver<i2pr_runtime::Ssu2CommittedRouterInfo>>,
+    >,
     composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
     // The daemon's peer-profile handle. The exploratory build
     // driver selects its peers through it and records its observations back
@@ -4178,6 +4218,7 @@ fn register_ssu2_service(
             ServiceClassification::Optional,
             move |ctx| {
                 let state = state.clone();
+                let committed_owner = committed_owner.clone();
                 let _router_ingress_keepalive = router_ingress_keepalive.clone();
                 let cancellation = ctx.cancellation().clone();
                 let children = ctx.children();
@@ -4295,6 +4336,7 @@ fn register_ssu2_service(
                         Ok(outcome) => outcome,
                         Err(result) => return result,
                     };
+                    committed_owner.send_replace(Some(handle.service().committed_router_info()));
                     match crate::ssu2_enabled_setup::prepare_ssu2_enabled_service(
                         crate::ssu2_enabled_setup::Ssu2EnabledSetupInputs {
                             state,
