@@ -113,6 +113,7 @@ pub(crate) struct Ssu2EnabledSetupInputs {
     pub(crate) local_router_hash: [u8; 32],
     pub(crate) base_router_info: Vec<u8>,
     pub(crate) transit_bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
+    pub(crate) initiator_pin: Option<Arc<crate::ntcp2_initiator::InitiatorPin>>,
 }
 
 /// Builds the enabled SSU2 service and signals readiness.
@@ -133,6 +134,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         local_router_hash,
         base_router_info,
         transit_bandwidth,
+        initiator_pin,
     } = inputs;
     let Ssu2ServiceState {
         ssu2_config,
@@ -346,6 +348,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         Ok(owner) => owner,
         Err(result) => return Err(result),
     };
+    let initiator_only = initiator_pin.is_some();
     let owner = match spawn_router_info_publication(RouterInfoPublicationSpawn {
         owner,
         children: &children,
@@ -367,6 +370,7 @@ pub(crate) async fn prepare_ssu2_enabled_service(
         admit_new_sessions: group_lifecycle.admit_new_sessions_flag(),
         capacity_bandwidth: bandwidth.clone(),
         bandwidth_share_percent,
+        initiator_pin,
     })
     .await
     {
@@ -458,6 +462,24 @@ pub(crate) async fn prepare_ssu2_enabled_service(
             i2pr_core::ServiceFailure::new(i2pr_core::ServiceFailureCategory::InvalidState, detail),
         ));
     }
+    if initiator_only
+        && owner
+            .handle()
+            .service()
+            .committed_router_info()
+            .borrow()
+            .encoded
+            .is_none()
+    {
+        owner.shutdown().await;
+        let detail = i2pr_core::HealthDetail::new(
+            "initiator-only canonical owner unavailable before readiness",
+        )
+        .ok();
+        return Err(i2pr_runtime::ServiceResult::Failed(
+            i2pr_core::ServiceFailure::new(i2pr_core::ServiceFailureCategory::InvalidState, detail),
+        ));
+    }
     if readiness.signal_ready().is_err() {
         owner.shutdown().await;
         let detail =
@@ -536,6 +558,7 @@ struct RouterInfoPublicationSpawn<'a> {
     admit_new_sessions: std::sync::Arc<std::sync::atomic::AtomicBool>,
     capacity_bandwidth: Option<i2pr_runtime::BandwidthGovernor>,
     bandwidth_share_percent: u8,
+    initiator_pin: Option<Arc<crate::ntcp2_initiator::InitiatorPin>>,
 }
 
 /// Spawns the RouterInfo publication on the service's child scope.
@@ -570,6 +593,7 @@ async fn spawn_router_info_publication(
         admit_new_sessions,
         capacity_bandwidth,
         bandwidth_share_percent,
+        initiator_pin,
     } = inputs;
     let self_publication_counters: Arc<crate::i2pcontrol_inspection::SelfPublicationCounterCell> =
         Arc::new(std::sync::Mutex::new(
@@ -643,6 +667,7 @@ async fn spawn_router_info_publication(
             crate::router_info_publication_task::run_router_info_publication_task(
                 publication_task,
                 cancellation,
+                initiator_pin,
             )
             .await
         })

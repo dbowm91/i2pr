@@ -176,10 +176,10 @@ struct RawNtcp2Config {
     enabled: bool,
     #[serde(default = "default_ntcp2_qualification_profile")]
     qualification_profile: String,
-    #[serde(default = "default_ntcp2_bind_address")]
-    bind_address: String,
-    #[serde(default = "default_ntcp2_listen_port")]
-    listen_port: u16,
+    #[serde(default)]
+    bind_address: Option<String>,
+    #[serde(default)]
+    listen_port: Option<u16>,
     /// The operator's public-bind authority.
     ///
     /// Off by default. When set, the controlled-loopback profile may bind
@@ -244,8 +244,8 @@ impl Default for RawNtcp2Config {
         Self {
             enabled: default_ntcp2_enabled(),
             qualification_profile: default_ntcp2_qualification_profile(),
-            bind_address: default_ntcp2_bind_address(),
-            listen_port: default_ntcp2_listen_port(),
+            bind_address: None,
+            listen_port: None,
             public_bind: default_ntcp2_public_bind(),
             public_dial: default_ntcp2_public_dial(),
             publish_bound_address: default_ntcp2_publish_bound_address(),
@@ -1926,6 +1926,9 @@ pub enum Ntcp2QualificationProfile {
     /// any public transport activation, and it requires the SSU2 surface
     /// to be in the matching private-LAN profile.
     PrivateLanQualification,
+    /// Outbound-only runtime sharing SSU2's actual canonical record. No
+    /// TCP listener or advertised NTCP2 endpoint; public dialing remains opt-in.
+    InitiatorOnly,
 }
 
 /// Normalized NTCP2 transport configuration.
@@ -1933,14 +1936,12 @@ pub enum Ntcp2QualificationProfile {
 pub struct Ntcp2Config {
     /// Whether NTCP2 transport is enabled.
     pub enabled: bool,
-    /// Explicit profile; the enabled profiles are the loopback-only
-    /// controlled profile and the RFC1918-only private-LAN qualification
-    /// profile.
+    /// Explicit profile: controlled bound, RFC1918 qualification, or initiator-only.
     pub qualification_profile: Ntcp2QualificationProfile,
-    /// Local bind address. The controlled profile is loopback-only; the
-    /// private-LAN profile requires an RFC1918 IPv4 literal.
+    /// Local bind address for bound profiles. Initiator-only has no listener;
+    /// the compatibility default is never used as an endpoint.
     pub bind_address: IpAddr,
-    /// Explicit, non-privileged port required by the qualification profile.
+    /// Non-privileged listen port for bound profiles; zero for no listener.
     pub listen_port: u16,
     /// Whether the operator authorized a non-loopback unicast
     /// **bind** under the controlled-loopback profile.
@@ -1987,6 +1988,14 @@ pub struct Ntcp2Config {
     pub ipv4_prefix: u8,
     /// IPv6 prefix width for subnet accounting.
     pub ipv6_prefix: u8,
+}
+
+impl Ntcp2Config {
+    /// Whether this profile actually opens a local TCP listener.
+    pub fn listener_endpoint(&self) -> Option<SocketAddr> {
+        (self.enabled && self.qualification_profile != Ntcp2QualificationProfile::InitiatorOnly)
+            .then(|| SocketAddr::new(self.bind_address, self.listen_port))
+    }
 }
 
 /// Normalized transport configuration.
@@ -4227,6 +4236,13 @@ fn normalize_ntcp2(
         (false, "disabled") => Ntcp2QualificationProfile::Disabled,
         (true, "controlled_loopback") => Ntcp2QualificationProfile::ControlledLoopback,
         (true, "private_lan_qualification") => Ntcp2QualificationProfile::PrivateLanQualification,
+        (true, "initiator_only") => Ntcp2QualificationProfile::InitiatorOnly,
+        (false, "initiator_only") => {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.qualification_profile",
+                reason: "initiator_only requires enabled = true",
+            });
+        }
         (false, "controlled_loopback") => {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.qualification_profile",
@@ -4242,7 +4258,7 @@ fn normalize_ntcp2(
         (true, _) => {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.qualification_profile",
-                reason: "enabled NTCP2 requires the explicit controlled_loopback or private_lan_qualification profile",
+                reason: "enabled NTCP2 requires the explicit controlled_loopback, private_lan_qualification, or initiator_only profile",
             });
         }
         (false, _) => {
@@ -4252,19 +4268,52 @@ fn normalize_ntcp2(
             });
         }
     };
+    if qualification_profile == Ntcp2QualificationProfile::InitiatorOnly {
+        for (present, field) in [
+            (raw.bind_address.is_some(), "transport.ntcp2.bind_address"),
+            (raw.listen_port.is_some(), "transport.ntcp2.listen_port"),
+            (raw.public_bind, "transport.ntcp2.public_bind"),
+            (
+                raw.publish_bound_address,
+                "transport.ntcp2.publish_bound_address",
+            ),
+        ] {
+            if present {
+                return Err(ConfigError::Semantic {
+                    field,
+                    reason: "initiator_only does not own a listener or an advertised NTCP2 endpoint",
+                });
+            }
+        }
+        if !ssu2.enabled || ssu2.advertise || ssu2.external_ipv4.is_some() {
+            return Err(ConfigError::Semantic {
+                field: "transport.ntcp2.qualification_profile",
+                reason: "initiator_only requires enabled SSU2 with no separate advertisement or declared external host",
+            });
+        }
+        if network_id > u16::from(u8::MAX) {
+            return Err(ConfigError::Semantic {
+                field: "network.network_id",
+                reason: "NTCP2 requires a network ID representable by the handshake",
+            });
+        }
+    }
+    let default_bind_address = default_ntcp2_bind_address();
+    let bind_literal = raw.bind_address.as_deref().unwrap_or(&default_bind_address);
+    let listen_port = raw.listen_port.unwrap_or(default_ntcp2_listen_port());
     // An unset bind address is not a private-LAN endpoint, so
     // it is refused with its own reason rather than with the generic
     // literal-decode failure. The controlled profile keeps its existing
     // behavior.
     if qualification_profile == Ntcp2QualificationProfile::PrivateLanQualification
-        && raw.bind_address.trim().is_empty()
+        && bind_literal.trim().is_empty()
     {
         return Err(ConfigError::Semantic {
             field: "transport.ntcp2.bind_address",
             reason: "private_lan_qualification requires an explicit RFC1918 IPv4 address literal; an empty bind address is not a private-LAN endpoint",
         });
     }
-    let bind_address: IpAddr = match raw.bind_address.parse() {
+    let bind_address: IpAddr = match bind_literal.parse() {
         Ok(address) => address,
         Err(_) => {
             if qualification_profile == Ntcp2QualificationProfile::PrivateLanQualification {
@@ -4284,7 +4333,11 @@ fn normalize_ntcp2(
     // widened by a second key; a configuration that asks for both is
     // incoherent and is refused with the key that made the request.
     if (raw.public_bind || raw.public_dial)
-        && qualification_profile != Ntcp2QualificationProfile::ControlledLoopback
+        && !matches!(
+            qualification_profile,
+            Ntcp2QualificationProfile::ControlledLoopback
+                | Ntcp2QualificationProfile::InitiatorOnly
+        )
     {
         return Err(ConfigError::Semantic {
             field: if raw.public_bind {
@@ -4344,7 +4397,7 @@ fn normalize_ntcp2(
                 reason: "controlled_loopback requires a loopback address",
             });
         }
-        if raw.listen_port < 1024 {
+        if listen_port < 1024 {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.listen_port",
                 reason: "controlled_loopback requires an explicit non-privileged port",
@@ -4390,13 +4443,13 @@ fn normalize_ntcp2(
                 });
             }
         }
-        if raw.listen_port == 0 {
+        if listen_port == 0 {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.listen_port",
                 reason: "private_lan_qualification requires an explicit nonzero port",
             });
         }
-        if raw.listen_port < MIN_NTCP2_SERVICE_PORT {
+        if listen_port < MIN_NTCP2_SERVICE_PORT {
             return Err(ConfigError::Semantic {
                 field: "transport.ntcp2.listen_port",
                 reason: "private_lan_qualification requires a port of at least 1024",
@@ -4479,7 +4532,7 @@ fn normalize_ntcp2(
         enabled: raw.enabled,
         qualification_profile,
         bind_address,
-        listen_port: raw.listen_port,
+        listen_port,
         public_bind: raw.public_bind,
         public_dial: raw.public_dial,
         publish_bound_address: raw.publish_bound_address,
@@ -4661,6 +4714,12 @@ fn normalize_floodfill(
             });
         }
     };
+    if raw.enabled && ntcp2.qualification_profile == Ntcp2QualificationProfile::InitiatorOnly {
+        return Err(ConfigError::Semantic {
+            field: "floodfill.enabled",
+            reason: "initiator_only does not grant a floodfill role",
+        });
+    }
     if qualification_profile == FloodfillQualificationProfile::ControlledLoopback {
         let ssu_endpoint = ssu2.bind_ipv4.or(ssu2.bind_ipv6);
         if !raw.enabled

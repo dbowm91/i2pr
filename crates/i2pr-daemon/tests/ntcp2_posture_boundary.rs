@@ -558,7 +558,8 @@ fn rule_an_ntcp2_address_never_reaches_a_peer(sources: &Sources) -> Option<Strin
     .any(|source| activates_static_only_install(&code_view(source)))
     {
         return Some(
-            "the unactivated static-only install authority must have no daemon owner".to_owned(),
+            "the static-only install authority must stay within its dedicated initiator owner"
+                .to_owned(),
         );
     }
     // The controlled dual-transport record is a local publication: it enters
@@ -813,7 +814,7 @@ fn activates_static_only_install(source: &str) -> bool {
 }
 
 #[test]
-fn the_probe_fires_when_the_unactivated_owner_gains_a_daemon_caller() {
+fn the_probe_fires_when_static_only_install_gains_an_unscoped_daemon_caller() {
     for method in [
         "install_unpublished_ntcp2_router_info",
         "suppress_ssu2_host_in_pinned_router_info",
@@ -827,7 +828,7 @@ fn the_probe_fires_when_the_unactivated_owner_gains_a_daemon_caller() {
 }
 
 #[test]
-fn no_daemon_source_activates_static_only_install_authority() {
+fn static_only_install_authority_stays_in_the_explicit_initiator_owner() {
     fn scan(path: &Path) {
         for file in fs::read_dir(path).expect("daemon source directory") {
             let file = file.expect("source entry");
@@ -836,11 +837,35 @@ fn no_daemon_source_activates_static_only_install_authority() {
                 scan(&path);
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let source = fs::read_to_string(&path).expect("source file");
-                assert!(
-                    !activates_static_only_install(&code_view(&source)),
-                    "unactivated authority unexpectedly used in {}",
-                    path.display()
-                );
+                let code = code_view(&source);
+                if path
+                    .file_name()
+                    .is_some_and(|name| name == "ntcp2_initiator.rs")
+                {
+                    assert_eq!(
+                        code.matches("install_unpublished_ntcp2_router_info")
+                            .count(),
+                        1
+                    );
+                    assert!(!code.contains("suppress_ssu2_host_in_pinned_router_info"));
+                    let install =
+                        item_body(&code, "fn install(").expect("dedicated install authority");
+                    assert!(install.contains("self.offer.lifetime.is_cancelled()"));
+                    assert!(install.contains("service.install_unpublished_ntcp2_router_info("));
+                    let bind =
+                        item_body(&code, "pub(crate) fn bind(").expect("bound owner composition");
+                    assert!(bind.contains("service.committed_router_info()"));
+                    assert!(bind.contains(
+                        "material.transport().key().public_bytes() != offer.static_public"
+                    ));
+                    assert!(bind.contains("Ntcp2TransportIdentityStore::in_data_dir"));
+                } else {
+                    assert!(
+                        !activates_static_only_install(&code),
+                        "static-only authority unexpectedly used in {}",
+                        path.display()
+                    );
+                }
             }
         }
     }

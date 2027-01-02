@@ -3121,6 +3121,28 @@ pub fn generate_public_path_ntcp2_session_router_info(
     Ok(encoded)
 }
 
+/// Static-only NTCP2 address from independently loaded identity-bound material.
+pub(crate) fn static_only_ntcp2_address(
+    transport: &Ntcp2TransportIdentityMaterial,
+    now_ms: u64,
+) -> Result<RouterAddress, Ssu2ServiceError> {
+    let options = Mapping::from_entries(vec![
+        (
+            "s".to_owned(),
+            i2p_b64_encode(&transport.transport().key().public_bytes()),
+        ),
+        ("v".to_owned(), "2".to_owned()),
+    ])
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+    RouterAddress::new(
+        14,
+        Date::from_millis(now_ms.saturating_add(86_400_000)),
+        "NTCP2".to_owned(),
+        options,
+    )
+    .map_err(|_| Ssu2ServiceError::InvalidIdentity)
+}
+
 /// Builds one signed RouterInfo for the explicit dual-transport loopback
 /// qualification profile. Both endpoint/key tuples are copied from the live
 /// owners' validated configuration and identity-bound stores. No capability
@@ -5240,21 +5262,7 @@ mod tests {
         if transport.router_hash() != hash.as_bytes() {
             return Err(Ssu2ServiceError::InvalidIdentity);
         }
-        let options = Mapping::from_entries(vec![
-            (
-                "s".to_owned(),
-                i2p_b64_encode(&transport.transport().key().public_bytes()),
-            ),
-            ("v".to_owned(), "2".to_owned()),
-        ])
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
-        let address = RouterAddress::new(
-            14,
-            Date::from_millis(wall_secs().saturating_add(86_400).saturating_mul(1000)),
-            "NTCP2".to_owned(),
-            options,
-        )
-        .map_err(|_| Ssu2ServiceError::InvalidIdentity)?;
+        let address = static_only_ntcp2_address(transport, wall_secs().saturating_mul(1000))?;
         let router_options = Mapping::from_entries(vec![
             (
                 "router.version".to_owned(),

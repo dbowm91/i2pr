@@ -48,6 +48,7 @@ mod news;
 pub mod ntcp2_activation;
 mod ntcp2_committed;
 mod ntcp2_inbound_log;
+mod ntcp2_initiator;
 pub mod outbound_lookup;
 pub mod outbound_secret;
 pub mod outproxy_options;
@@ -481,7 +482,7 @@ fn readiness_expectation(service: &str) -> &'static str {
         ADDRESSBOOK_REFRESH_SERVICE_NAME => "address-book refresh cadence loop running",
         SIGNED_NEWS_REFRESH_SERVICE_NAME => "signed-news refresh cadence loop running",
         NETDB_PARTICIPATION_SERVICE_NAME => "NetDB participation owner running",
-        NTCP2_SERVICE_NAME => "controlled NTCP2 TCP listener bound with local RouterInfo ready",
+        NTCP2_SERVICE_NAME => "NTCP2 owner prepared (bound listener or initiator-only runtime)",
         SSU2_SERVICE_NAME => "authenticated router I2NP owner running",
         APP_RUNTIME_SERVICE_NAME => {
             "i2pr-appd manager child spawned and manager handshake completed"
@@ -1149,6 +1150,7 @@ fn build_daemon_graph_inner(
         tokio::sync::mpsc::channel(NORMAL_ROUTER_INGRESS_CAPACITY);
     let (local_router_info_tx, local_router_info_rx) =
         tokio::sync::watch::channel::<Option<Arc<Vec<u8>>>>(None);
+    let (initiator_offer_tx, initiator_offer_rx) = tokio::sync::watch::channel(None);
     let (committed_owner_tx, committed_owner_rx) = tokio::sync::watch::channel::<
         Option<tokio::sync::watch::Receiver<i2pr_runtime::Ssu2CommittedRouterInfo>>,
     >(None);
@@ -1177,6 +1179,7 @@ fn build_daemon_graph_inner(
                 ingress: ntcp2_ingress.clone(),
                 local_router_info: local_router_info_tx.clone(),
                 committed_owner: committed_owner_rx,
+                initiator_offer: initiator_offer_tx,
                 composed_ntcp2_endpoint: composed_ntcp2_tx.clone(),
             },
         )?;
@@ -1198,6 +1201,7 @@ fn build_daemon_graph_inner(
             local_router_info_tx,
             local_router_info_rx,
             committed_owner_tx,
+            initiator_offer_rx,
             composed_ntcp2_rx,
             // The peer-profile handle the exploratory build
             // driver selects its peers through and records its
@@ -3308,6 +3312,7 @@ struct Ntcp2ServiceRegistration<'a> {
     ingress: Ntcp2IngressOwner,
     local_router_info: tokio::sync::watch::Sender<Option<Arc<Vec<u8>>>>,
     committed_owner: ntcp2_committed::CommittedOwnerSlot,
+    initiator_offer: ntcp2_initiator::InitiatorOfferSender,
     composed_ntcp2_endpoint: tokio::sync::watch::Sender<Option<std::net::SocketAddr>>,
 }
 
@@ -3328,6 +3333,7 @@ fn register_ntcp2_service(
         ingress,
         local_router_info,
         committed_owner,
+        initiator_offer,
         composed_ntcp2_endpoint,
     } = registration;
     use i2pr_runtime::{
@@ -3339,6 +3345,8 @@ fn register_ntcp2_service(
     use zeroize::Zeroizing;
 
     let config = config.clone();
+    let initiator_only =
+        config.qualification_profile == crate::config::Ntcp2QualificationProfile::InitiatorOnly;
     let ssu2_config = ssu2_config.clone();
     let router_ingress = ingress.sender.clone();
     let router_ingress_budget = ingress.byte_budget.clone();
@@ -3388,6 +3396,7 @@ fn register_ntcp2_service(
             let bootstrap = bootstrap.clone();
             let local_router_info = local_router_info.clone();
             let committed_owner = committed_owner.clone();
+            let initiator_offer = initiator_offer.clone();
             let composed_ntcp2_endpoint = composed_ntcp2_endpoint.clone();
             let controlled_dual_transport = controlled_dual_transport;
             let send_initiator_lookup_probe = send_initiator_lookup_probe;
@@ -3424,28 +3433,43 @@ fn register_ntcp2_service(
                         );
                     }
                 };
-                let requested = SocketAddr::new(config.bind_address, config.listen_port);
-                let mut listener = match runtime.listen(requested, &children).await {
-                    Ok(listener) if listener.local_addr() == requested => listener,
-                    Ok(listener) => {
-                        listener.shutdown();
-                        return ntcp2_service_failure(
-                            i2pr_core::ServiceFailureCategory::InvalidState,
-                            "NTCP2 bound endpoint differs from normalized configuration",
-                        );
-                    }
-                    Err(_) => {
-                        return ntcp2_service_failure(
-                            i2pr_core::ServiceFailureCategory::Internal,
-                            "NTCP2 loopback listener could not bind",
-                        );
-                    }
+                if initiator_only && bootstrap.is_none() {
+                    return ntcp2_service_failure(
+                        i2pr_core::ServiceFailureCategory::InvalidState,
+                        "initiator-only NTCP2 requires the existing bootstrap owner",
+                    );
+                }
+                let listener = if let Some(requested) = config.listener_endpoint() {
+                    let listener = match runtime.listen(requested, &children).await {
+                        Ok(listener) if listener.local_addr() == requested => listener,
+                        Ok(listener) => {
+                            listener.shutdown();
+                            return ntcp2_service_failure(
+                                i2pr_core::ServiceFailureCategory::InvalidState,
+                                "NTCP2 bound endpoint differs from normalized configuration",
+                            );
+                        }
+                        Err(_) => {
+                            return ntcp2_service_failure(
+                                i2pr_core::ServiceFailureCategory::Internal,
+                                "NTCP2 loopback listener could not bind",
+                            );
+                        }
+                    };
+                    let _ = composed_ntcp2_endpoint.send(Some(listener.local_addr()));
+                    Some(listener)
+                } else if initiator_only {
+                    None
+                } else {
+                    return ntcp2_service_failure(
+                        i2pr_core::ServiceFailureCategory::InvalidState,
+                        "NTCP2 listener configuration unavailable",
+                    );
                 };
-                let _ = composed_ntcp2_endpoint.send(Some(listener.local_addr()));
                 let bundle = match IdentityStore::in_data_dir(&data_dir).load() {
                     Ok(bundle) => bundle,
                     Err(_) => {
-                        listener.shutdown();
+                        if let Some(listener) = listener.as_ref() { listener.shutdown(); }
                         return ntcp2_service_failure(
                             i2pr_core::ServiceFailureCategory::InvalidState,
                             "NTCP2 requires the existing persistent router identity",
@@ -3455,7 +3479,7 @@ fn register_ntcp2_service(
                 let router_hash = match bundle.identity().hash() {
                     Ok(hash) => *hash.as_bytes(),
                     Err(_) => {
-                        listener.shutdown();
+                        if let Some(listener) = listener.as_ref() { listener.shutdown(); }
                         return ntcp2_service_failure(
                             i2pr_core::ServiceFailureCategory::InvalidState,
                             "NTCP2 router identity hash is unavailable",
@@ -3467,7 +3491,7 @@ fn register_ntcp2_service(
                 {
                     Ok(material) => material,
                     Err(_) => {
-                        listener.shutdown();
+                        if let Some(listener) = listener.as_ref() { listener.shutdown(); }
                         return ntcp2_service_failure(
                             i2pr_core::ServiceFailureCategory::InvalidState,
                             "NTCP2 identity-bound transport keys are unavailable",
@@ -3482,7 +3506,8 @@ fn register_ntcp2_service(
                 let private_lan_dual_transport = config.qualification_profile
                     == crate::config::Ntcp2QualificationProfile::PrivateLanQualification;
                 let dual_transport = controlled_dual_transport || private_lan_dual_transport;
-                let router_info_bytes = if private_lan_dual_transport {
+                let router_info = if let Some(listener) = listener.as_ref() {
+                    let router_info_bytes = if private_lan_dual_transport {
                     let configured_ssu2 = ssu2_config
                         .bind_ipv4
                         .or(ssu2_config.bind_ipv6)
@@ -3583,8 +3608,8 @@ fn register_ntcp2_service(
                         &transport,
                     )
                 };
-                let router_info = match router_info_bytes {
-                    Ok(info) => Arc::new(info),
+                    match router_info_bytes {
+                    Ok(info) => Some(Arc::new(info)),
                     Err(_) => {
                         listener.shutdown();
                         return ntcp2_service_failure(
@@ -3592,15 +3617,28 @@ fn register_ntcp2_service(
                             "NTCP2 signed RouterInfo does not match the bound endpoint",
                         );
                     }
+                    }
+                } else {
+                    None
                 };
-                if dual_transport && local_router_info.send(Some(Arc::clone(&router_info))).is_err()
-                {
-                    listener.shutdown();
-                    return ntcp2_service_failure(
-                        i2pr_core::ServiceFailureCategory::Internal,
-                        "dual-transport RouterInfo has no live SSU2 publisher",
-                    );
+                if dual_transport {
+                    let Some(info) = router_info.as_ref() else {
+                        return ntcp2_service_failure(i2pr_core::ServiceFailureCategory::InvalidState, "dual RouterInfo unavailable");
+                    };
+                    if local_router_info.send(Some(Arc::clone(info))).is_err() {
+                        if let Some(listener) = listener.as_ref() { listener.shutdown(); }
+                        return ntcp2_service_failure(
+                            i2pr_core::ServiceFailureCategory::Internal,
+                            "dual-transport RouterInfo has no live SSU2 publisher",
+                        );
+                    }
                 }
+                let initiator_registration = if initiator_only {
+                    let Some(registration) = ntcp2_initiator::InitiatorRegistration::prepare(initiator_offer, &runtime, &transport) else {
+                        return ntcp2_service_failure(i2pr_core::ServiceFailureCategory::InvalidState, "initiator-only owner is already prepared");
+                    };
+                    Some(registration)
+                } else { None };
                 let _clear_dual_router_info = dual_transport.then(|| {
                     ClearDualRouterInfoOnDrop(local_router_info.clone())
                 });
@@ -3608,21 +3646,23 @@ fn register_ntcp2_service(
                 let static_secret =
                     Arc::new(Zeroizing::new(*transport.transport().key().secret_bytes()));
                 let obfuscation_iv = *transport.transport().iv();
-                let committed = dual_transport.then(|| ntcp2_committed::CommittedNtcp2Reader {
+                let committed = (dual_transport || initiator_only).then(|| ntcp2_committed::CommittedNtcp2Reader {
                     owner: committed_owner,
                     router_hash,
                     static_public: transport.transport().key().public_bytes(),
-                    endpoint: Some(listener.local_addr()),
-                    iv: Some(obfuscation_iv),
+                    endpoint: listener.as_ref().map(|socket| socket.local_addr()),
+                    iv: (!initiator_only).then_some(obfuscation_iv),
                 });
-                if let Err(result) = signal_running(NTCP2_SERVICE_NAME, &readiness) {
-                    listener.shutdown();
+                if !initiator_only && let Err(result) = signal_running(NTCP2_SERVICE_NAME, &readiness) {
+                    if let Some(listener) = listener.as_ref() { listener.shutdown(); }
                     return result;
                 }
                 if bootstrap.is_some() || send_initiator_lookup_probe {
-                    let outbound_runtime = runtime.clone();
+                    let outbound_runtime = initiator_registration.as_ref()
+                        .map(|registration| registration.runtime().clone())
+                        .unwrap_or_else(|| runtime.clone());
                     let outbound_bootstrap = bootstrap.clone();
-                    let outbound_local_info = Arc::clone(&router_info);
+                    let outbound_local_info = router_info.clone();
                     let mut outbound_local_info_rx = local_router_info_rx.clone();
                     let outbound_committed = committed.clone();
                     let outbound_static_secret = Arc::clone(&static_secret);
@@ -3638,7 +3678,9 @@ fn register_ntcp2_service(
                     let outbound_dial_scope = dial_scope;
                     let outbound_lookup_capacity = config.max_active_links;
                     let outbound_router_hash = router_hash;
-                    let _ = children.spawn(move |task_cancel| async move {
+                    let initiator_worker_guard = initiator_registration.as_ref().map(|registration| registration.worker_guard());
+                    let spawned = children.spawn(move |task_cancel| async move {
+                        let _initiator_worker_guard = initiator_worker_guard;
                         let mut cursor = 0usize;
                         let mut attempted_ntcp2_only = false;
                         let mut health_tick = tokio::time::interval(Duration::from_secs(15));
@@ -3787,8 +3829,9 @@ fn register_ntcp2_service(
                                 let Some(record) = reader.current() else { continue; };
                                 (Arc::clone(&record.encoded), Some(record))
                             } else {
+                                let Some(startup) = outbound_local_info.as_ref() else { continue; };
                                 (outbound_local_info_rx.borrow_and_update().as_ref().cloned()
-                                    .unwrap_or_else(|| Arc::clone(&outbound_local_info)), None)
+                                    .unwrap_or_else(|| Arc::clone(startup)), None)
                             };
                             let Some(raw_id) = allocate_ntcp2_link_generation() else {
                                 return Ok(());
@@ -3916,7 +3959,24 @@ fn register_ntcp2_service(
                             }
                         }
                     });
+                    if initiator_only && spawned.is_err() {
+                        return ntcp2_service_failure(i2pr_core::ServiceFailureCategory::Internal, "initiator-only outbound worker unavailable");
+                    }
                 }
+                if let Some(registration) = initiator_registration.as_ref() {
+                    if let Err(result) = signal_running(NTCP2_SERVICE_NAME, &readiness) {
+                        return result;
+                    }
+                    tracing::info!("initiator-only NTCP2 runtime and identity prepared; peering requires committed owner record");
+                    let lifetime = registration.lifetime();
+                    tokio::select! {
+                        _ = cancellation.cancelled() => return i2pr_runtime::ServiceResult::RequestedShutdown,
+                        _ = lifetime.cancelled() => return ntcp2_service_failure(i2pr_core::ServiceFailureCategory::Internal, "initiator-only NTCP2 worker stopped"),
+                    }
+                }
+                let (Some(mut listener), Some(router_info)) = (listener, router_info) else {
+                    return ntcp2_service_failure(i2pr_core::ServiceFailureCategory::InvalidState, "bound NTCP2 owner unavailable");
+                };
                 loop {
                     tokio::select! {
                         biased;
@@ -4078,8 +4138,14 @@ fn register_ntcp2_service(
         },
     )
     .startup_requirement(i2pr_core::StartupRequirement::Optional)
-    .depends_on(ServiceName::new(SSU2_SERVICE_NAME).expect("static service name"))
     .depends_on(ServiceName::new(LIFECYCLE_SERVICE_NAME).expect("static service name"));
+    let spec = if initiator_only {
+        spec.description(
+            "initiator-only NTCP2 runtime and identity prepared; peering gated on SSU2 commit",
+        )
+    } else {
+        spec.depends_on(ServiceName::new(SSU2_SERVICE_NAME).expect("static service name"))
+    };
     builder.register(spec).map_err(|error| {
         DaemonError::RuntimeSupervisorFailed(format!("failed to register NTCP2 service: {error}"))
     })?;
@@ -4131,6 +4197,7 @@ fn register_ssu2_service(
     committed_owner: tokio::sync::watch::Sender<
         Option<tokio::sync::watch::Receiver<i2pr_runtime::Ssu2CommittedRouterInfo>>,
     >,
+    initiator_offer: ntcp2_initiator::InitiatorOfferReceiver,
     composed_ntcp2_endpoint: tokio::sync::watch::Receiver<Option<std::net::SocketAddr>>,
     // The daemon's peer-profile handle. The exploratory build
     // driver selects its peers through it and records its observations back
@@ -4212,156 +4279,188 @@ fn register_ssu2_service(
         trial_local_destination: config.netdb.trial_local_destination.clone(),
         stream_probe_target: config.netdb.stream_probe_target,
     };
-    builder
-        .register(service_spec(
-            SSU2_SERVICE_NAME,
-            ServiceClassification::Optional,
-            move |ctx| {
-                let state = state.clone();
-                let committed_owner = committed_owner.clone();
-                let _router_ingress_keepalive = router_ingress_keepalive.clone();
-                let cancellation = ctx.cancellation().clone();
-                let children = ctx.children();
-                let readiness = ctx.readiness();
-                Box::pin(async move {
-                    let ssu2_config = state.ssu2_config.clone();
-                    if !ssu2_config.enabled {
-                        let router_ingress = Arc::clone(&state.router_ingress);
-                        let ntcp2_delivery = state.ntcp2_delivery.clone();
-                        let bootstrap = state.bootstrap.clone();
-                        if readiness.signal_ready().is_err() {
-                            return i2pr_runtime::ServiceResult::Failed(
-                                i2pr_core::ServiceFailure::new(
-                                    i2pr_core::ServiceFailureCategory::InvalidState,
-                                    i2pr_core::HealthDetail::new(
-                                        "router ingress owner readiness signal was rejected",
-                                    )
-                                    .ok(),
-                                ),
-                            );
-                        }
-                        loop {
-                            let inbound = tokio::select! {
-                                _ = cancellation.cancelled() => {
-                                    return i2pr_runtime::ServiceResult::RequestedShutdown;
-                                }
-                                inbound = async {
-                                    router_ingress.lock().await.recv().await
-                                } => inbound,
-                            };
-                            let Some(inbound) = inbound else {
+    let initiator_only = config.transport.ntcp2.qualification_profile
+        == crate::config::Ntcp2QualificationProfile::InitiatorOnly;
+    let spec = service_spec(
+        SSU2_SERVICE_NAME,
+        ServiceClassification::Optional,
+        move |ctx| {
+            let state = state.clone();
+            let committed_owner = committed_owner.clone();
+            let initiator_offer = initiator_offer.clone();
+            let _router_ingress_keepalive = router_ingress_keepalive.clone();
+            let cancellation = ctx.cancellation().clone();
+            let children = ctx.children();
+            let readiness = ctx.readiness();
+            Box::pin(async move {
+                let ssu2_config = state.ssu2_config.clone();
+                if !ssu2_config.enabled {
+                    let router_ingress = Arc::clone(&state.router_ingress);
+                    let ntcp2_delivery = state.ntcp2_delivery.clone();
+                    let bootstrap = state.bootstrap.clone();
+                    if readiness.signal_ready().is_err() {
+                        return i2pr_runtime::ServiceResult::Failed(
+                            i2pr_core::ServiceFailure::new(
+                                i2pr_core::ServiceFailureCategory::InvalidState,
+                                i2pr_core::HealthDetail::new(
+                                    "router ingress owner readiness signal was rejected",
+                                )
+                                .ok(),
+                            ),
+                        );
+                    }
+                    loop {
+                        let inbound = tokio::select! {
+                            _ = cancellation.cancelled() => {
                                 return i2pr_runtime::ServiceResult::RequestedShutdown;
-                            };
-                            if inbound.transport == AuthenticatedRouterTransport::Ntcp2
-                                && !ntcp2_delivery.is_current(
-                                    inbound.inbound.peer,
-                                    inbound.inbound.link_id,
-                                )
-                            {
-                                continue;
                             }
-                            let now_ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map(|duration| {
-                                    duration.as_millis().min(u128::from(u64::MAX)) as u64
-                                })
-                                .unwrap_or(0);
-                            let Ok(decoded) = decode_authenticated_router_i2np(
-                                &inbound.inbound,
+                            inbound = async {
+                                router_ingress.lock().await.recv().await
+                            } => inbound,
+                        };
+                        let Some(inbound) = inbound else {
+                            return i2pr_runtime::ServiceResult::RequestedShutdown;
+                        };
+                        if inbound.transport == AuthenticatedRouterTransport::Ntcp2
+                            && !ntcp2_delivery
+                                .is_current(inbound.inbound.peer, inbound.inbound.link_id)
+                        {
+                            continue;
+                        }
+                        let now_ms = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+                            .unwrap_or(0);
+                        let Ok(decoded) =
+                            decode_authenticated_router_i2np(&inbound.inbound, now_ms)
+                        else {
+                            tracing::debug!(
+                                "authenticated router ingress rejected by bounded I2NP decoder"
+                            );
+                            continue;
+                        };
+                        if inbound.transport == AuthenticatedRouterTransport::Ntcp2
+                            && let Some(owner) = correlate_ntcp2_lookup_reply(
+                                inbound.inbound.peer,
+                                inbound.inbound.link_id,
+                                decoded.message(),
+                                &ntcp2_delivery,
                                 now_ms,
-                            ) else {
-                                tracing::debug!(
-                                    "authenticated router ingress rejected by bounded I2NP decoder"
-                                );
-                                continue;
-                            };
-                            if inbound.transport == AuthenticatedRouterTransport::Ntcp2
-                                && let Some(owner) = correlate_ntcp2_lookup_reply(
-                                    inbound.inbound.peer,
-                                    inbound.inbound.link_id,
-                                    decoded.message(),
-                                    &ntcp2_delivery,
-                                    now_ms,
-                                )
-                            {
-                                log_ntcp2_lookup_receipt(owner, inbound.inbound.link_id);
-                            }
-                            if let (
-                                Some(bootstrap),
-                                Some(i2pr_proto::I2npBody::DatabaseStore(store)),
-                            ) = (
-                                bootstrap.as_ref(),
-                                decoded.message().map(i2pr_proto::I2npMessage::body),
-                            ) {
-                                match bootstrap.lock() {
-                                    Ok(mut bootstrap) => match bootstrap
-                                        .ingest_authenticated_router_store(store, now_ms)
-                                    {
-                                        Ok(outcome) => tracing::debug!(
-                                            ?outcome,
-                                            "authenticated RouterInfo store applied"
-                                        ),
-                                        Err(error) => tracing::debug!(
-                                            reason = %error,
-                                            "authenticated unsolicited DatabaseStore refused"
-                                        ),
-                                    },
-                                    Err(_) => tracing::warn!(
-                                        "bootstrap NetDB lock poisoned; authenticated RouterInfo store refused"
+                            )
+                        {
+                            log_ntcp2_lookup_receipt(owner, inbound.inbound.link_id);
+                        }
+                        if let (Some(bootstrap), Some(i2pr_proto::I2npBody::DatabaseStore(store))) = (
+                            bootstrap.as_ref(),
+                            decoded.message().map(i2pr_proto::I2npMessage::body),
+                        ) {
+                            match bootstrap.lock() {
+                                Ok(mut bootstrap) => match bootstrap
+                                    .ingest_authenticated_router_store(store, now_ms)
+                                {
+                                    Ok(outcome) => tracing::debug!(
+                                        ?outcome,
+                                        "authenticated RouterInfo store applied"
                                     ),
-                                }
+                                    Err(error) => tracing::debug!(
+                                        reason = %error,
+                                        "authenticated unsolicited DatabaseStore refused"
+                                    ),
+                                },
+                                Err(_) => tracing::warn!(
+                                    "bootstrap NetDB lock poisoned; authenticated RouterInfo store refused"
+                                ),
                             }
                         }
                     }
-                    // The SSU2 service's **profile** is enforced at the
-                    // socket boundary; see `ssu2_bind` for identity load,
-                    // socket start, and bound RouterInfo install.
-                    let crate::ssu2_bind::Ssu2BindOutcome {
+                }
+                // The SSU2 service's **profile** is enforced at the
+                // socket boundary; see `ssu2_bind` for identity load,
+                // socket start, and bound RouterInfo install.
+                let crate::ssu2_bind::Ssu2BindOutcome {
+                    mut handle,
+                    bundle,
+                    router_hash,
+                    local_router_hash,
+                    base_router_info,
+                    transit_bandwidth,
+                } = match crate::ssu2_bind::bind_ssu2_service(crate::ssu2_bind::Ssu2BindInputs {
+                    ssu2_config: ssu2_config.clone(),
+                    data_dir: state.data_dir.clone(),
+                    controlled_floodfill: state.controlled_floodfill,
+                    bandwidth: state.bandwidth.clone(),
+                    children: &children,
+                    inspection: &state.inspection,
+                })
+                .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(result) => return result,
+                };
+                let initiator_pin = if initiator_only {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
+                        .unwrap_or(0);
+                    let pin = match ntcp2_initiator::InitiatorPin::bind(
+                        &initiator_offer,
+                        &bundle,
+                        &mut handle,
+                        &state.data_dir,
+                        now_ms,
+                    ) {
+                        Ok(pin) => pin,
+                        Err(_) => {
+                            handle.shutdown();
+                            return ntcp2_service_failure(
+                                i2pr_core::ServiceFailureCategory::InvalidState,
+                                "initiator-only canonical owner commit refused",
+                            );
+                        }
+                    };
+                    if pin.arm_loss_fence(&children, &handle).is_err() {
+                        handle.shutdown();
+                        return ntcp2_service_failure(
+                            i2pr_core::ServiceFailureCategory::Internal,
+                            "initiator-only owner-loss fence unavailable",
+                        );
+                    }
+                    Some(pin)
+                } else {
+                    None
+                };
+                committed_owner.send_replace(Some(handle.service().committed_router_info()));
+                match crate::ssu2_enabled_setup::prepare_ssu2_enabled_service(
+                    crate::ssu2_enabled_setup::Ssu2EnabledSetupInputs {
+                        state,
+                        cancellation,
+                        children,
+                        readiness,
                         handle,
                         bundle,
                         router_hash,
                         local_router_hash,
                         base_router_info,
                         transit_bandwidth,
-                    } = match crate::ssu2_bind::bind_ssu2_service(crate::ssu2_bind::Ssu2BindInputs {
-                        ssu2_config: ssu2_config.clone(),
-                        data_dir: state.data_dir.clone(),
-                        controlled_floodfill: state.controlled_floodfill,
-                        bandwidth: state.bandwidth.clone(),
-                        children: &children,
-                        inspection: &state.inspection,
-                    })
-                    .await
-                    {
-                        Ok(outcome) => outcome,
-                        Err(result) => return result,
-                    };
-                    committed_owner.send_replace(Some(handle.service().committed_router_info()));
-                    match crate::ssu2_enabled_setup::prepare_ssu2_enabled_service(
-                        crate::ssu2_enabled_setup::Ssu2EnabledSetupInputs {
-                            state,
-                            cancellation,
-                            children,
-                            readiness,
-                            handle,
-                            bundle,
-                            router_hash,
-                            local_router_hash,
-                            base_router_info,
-                            transit_bandwidth,
-                        },
-                    )
-                    .await
-                    {
-                        Ok(inputs) => crate::ssu2_pump::run_ssu2_central_pump(inputs).await,
-                        Err(result) => result,
-                    }
-                })
-            },
-        ))
-        .map_err(|e| {
-            DaemonError::RuntimeSupervisorFailed(format!("failed to register SSU2 service: {e}"))
-        })?;
+                        initiator_pin,
+                    },
+                )
+                .await
+                {
+                    Ok(inputs) => crate::ssu2_pump::run_ssu2_central_pump(inputs).await,
+                    Err(result) => result,
+                }
+            })
+        },
+    );
+    let spec = if initiator_only {
+        spec.depends_on(ServiceName::new(NTCP2_SERVICE_NAME).expect("static service name"))
+    } else {
+        spec
+    };
+    builder.register(spec).map_err(|e| {
+        DaemonError::RuntimeSupervisorFailed(format!("failed to register SSU2 service: {e}"))
+    })?;
     Ok(())
 }
 
@@ -5818,6 +5917,222 @@ send_initiator_lookup_probe = true
                 },
             }
         );
+    }
+
+    #[tokio::test]
+    async fn initiator_only_daemon_authenticates_real_loopback_peer_without_tcp_listener() {
+        use i2pr_runtime::{
+            Ntcp2ResponderIdentity, Ntcp2RuntimeConfig, Ntcp2RuntimeService, Supervisor,
+        };
+        use i2pr_storage::Ntcp2TransportIdentityStore;
+
+        let temp = tempfile::tempdir().unwrap();
+        let local_dir = temp.path().join("local");
+        IdentityStore::prepare_directory(&local_dir).unwrap();
+        let local = i2pr_crypto::RouterIdentityBundle::generate(&mut i2pr_crypto::OsRng).unwrap();
+        IdentityStore::in_data_dir(&local_dir).save(&local).unwrap();
+        let local_hash = *local.identity().hash().unwrap().as_bytes();
+        let config_text = format!(
+            "schema_version = 1\n[router]\ndata_dir = {:?}\n[reseed]\nenabled = false\n[ssu2]\nenabled = true\nbind_ipv4 = \"127.0.0.1\"\nport = 0\n[transport.ntcp2]\nenabled = true\nqualification_profile = \"initiator_only\"\n",
+            local_dir.to_string_lossy(),
+        );
+        let config = Config::parse(&config_text).unwrap();
+        assert!(config.transport.ntcp2.listener_endpoint().is_none());
+        assert_eq!(
+            crate::ntcp2_activation::ntcp2_activation_scope(&config.transport.ntcp2).unwrap(),
+            i2pr_runtime::Ntcp2DialScope::Loopback
+        );
+        for extra in [
+            "listen_port = 17654\n",
+            "bind_address = \"127.0.0.1\"\n",
+            "public_bind = true\n",
+            "publish_bound_address = true\n",
+            "[floodfill]\nenabled = true\n",
+        ] {
+            assert!(
+                Config::parse(&(config_text.clone() + extra)).is_err(),
+                "{extra}"
+            );
+        }
+        let explicitly_public =
+            Config::parse(&(config_text.clone() + "public_dial = true\n")).unwrap();
+        assert!(
+            explicitly_public
+                .transport
+                .ntcp2
+                .listener_endpoint()
+                .is_none()
+        );
+        assert_eq!(
+            crate::ntcp2_activation::ntcp2_activation_scope(&explicitly_public.transport.ntcp2)
+                .unwrap(),
+            i2pr_runtime::Ntcp2DialScope::Public
+        );
+
+        let remote_dir = temp.path().join("peer");
+        IdentityStore::prepare_directory(&remote_dir).unwrap();
+        let remote = i2pr_crypto::RouterIdentityBundle::generate(&mut i2pr_crypto::OsRng).unwrap();
+        let remote_hash = *remote.identity().hash().unwrap().as_bytes();
+        let keys = Ntcp2TransportIdentityStore::in_data_dir(&remote_dir)
+            .load_or_generate(remote_hash, &mut i2pr_crypto::OsRng)
+            .unwrap();
+        let runtime = Ntcp2RuntimeService::new(Ntcp2RuntimeConfig::default()).unwrap();
+        let token = i2pr_runtime::CancellationToken::new();
+        let scope = runtime.child_scope(&token);
+        let mut listener = runtime
+            .listen("127.0.0.1:0".parse().unwrap(), &scope)
+            .await
+            .unwrap();
+        let remote_addr = listener.local_addr();
+        let remote_bytes = crate::router_i2np::generate_controlled_ntcp2_router_info(
+            &remote,
+            remote_addr.ip(),
+            remote_addr.port(),
+            2,
+            &keys,
+        )
+        .unwrap();
+        let remote_info = i2pr_proto::RouterInfo::decode(
+            &remote_bytes,
+            i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .unwrap();
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        let record = i2pr_netdb::ValidatedRouterInfo::from_router_info(
+            remote_info,
+            None,
+            ValidationContext::new(Date::from_millis(now_ms)),
+        )
+        .unwrap();
+        let bootstrap = Arc::new(Mutex::new(bootstrap::Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            config.reseed.clone(),
+        )));
+        let _ = bootstrap.lock().unwrap().store_mut().insert(record);
+        let inspection = Arc::new(InspectionHandles::from_config(&config));
+        let graph = build_daemon_graph_inner(
+            &config,
+            &inspection,
+            Some(bootstrap),
+            crate::service_lifecycle::ServiceLifecycleController::new(),
+        )
+        .unwrap();
+        let order = graph.startup_order();
+        assert!(
+            order
+                .iter()
+                .position(|name| name.as_str() == NTCP2_SERVICE_NAME)
+                .unwrap()
+                < order
+                    .iter()
+                    .position(|name| name.as_str() == SSU2_SERVICE_NAME)
+                    .unwrap()
+        );
+        let supervisor = Supervisor::new(graph, Duration::from_secs(10)).unwrap();
+        let owner = supervisor.handle();
+        let runner = tokio::spawn(async move { supervisor.run().await });
+        let (service, initial) = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(service) = inspection.ssu2_runtime_service() {
+                    let snapshot = service.committed_router_info().borrow().clone();
+                    if snapshot.encoded.as_ref().is_some_and(|bytes| {
+                        i2pr_proto::RouterInfo::decode(
+                            bytes,
+                            i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+                        )
+                        .is_ok_and(|info| info.addresses().len() == 2)
+                    }) {
+                        break (service, snapshot);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("actual SSU2 owner admits the initiator-only composition");
+        let persisted = Ntcp2TransportIdentityStore::in_data_dir(&local_dir)
+            .load(local_hash)
+            .unwrap();
+        let info = i2pr_proto::RouterInfo::decode(
+            initial.encoded.as_ref().unwrap(),
+            i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .unwrap();
+        i2pr_crypto::verify_router_info(&info).unwrap();
+        let address = info
+            .addresses()
+            .iter()
+            .find(|address| address.transport_style() == "NTCP2")
+            .unwrap();
+        let parsed = i2pr_runtime::Ntcp2RouterAddress::parse(address).unwrap();
+        assert!(parsed.endpoint().is_none() && parsed.obfuscation_iv().is_none());
+        assert_eq!(
+            parsed.static_public_key().as_bytes(),
+            &persisted.transport().key().public_bytes()
+        );
+
+        // Actual daemon outbound worker, only the seeded local peer can be selected.
+        let incoming = tokio::time::timeout(Duration::from_secs(25), listener.next())
+            .await
+            .unwrap()
+            .expect("daemon initiates the real TCP link");
+        let (incoming, handshake) = tokio::time::timeout(
+            Duration::from_secs(5),
+            runtime.authenticate_inbound(
+                incoming,
+                Ntcp2ResponderIdentity::new(
+                    keys.transport().key().secret_bytes(),
+                    remote_hash,
+                    *keys.transport().iv(),
+                    2,
+                    &remote_bytes,
+                ),
+                &token,
+            ),
+        )
+        .await
+        .unwrap()
+        .expect("daemon authenticates from its static-only canonical record");
+        assert_eq!(
+            handshake.authenticated.peer().router_hash.as_bytes(),
+            &local_hash
+        );
+        assert_eq!(
+            handshake
+                .authenticated
+                .peer()
+                .transport_static_key
+                .as_bytes(),
+            &persisted.transport().key().public_bytes()
+        );
+        let link = runtime
+            .promote_authenticated_inbound(&scope, incoming, handshake, 1)
+            .unwrap();
+        let current = service.committed_router_info().borrow().clone();
+        assert!(
+            current.generation > initial.generation,
+            "existing publication task re-dated the pin"
+        );
+        let current_info = i2pr_proto::RouterInfo::decode(
+            current.encoded.as_ref().unwrap(),
+            i2pr_runtime::constants::MAX_ESTABLISHMENT_ROUTER_INFO_BYTES,
+        )
+        .unwrap();
+        assert_eq!(current_info.addresses(), info.addresses());
+        link.close();
+        listener.shutdown();
+        token.cancel(i2pr_runtime::CancellationReason::TestHarnessTeardown);
+        scope.shutdown().await;
+        owner.shutdown(i2pr_runtime::ShutdownReason::Test);
+        let _ = tokio::time::timeout(Duration::from_secs(10), runner)
+            .await
+            .expect("graph joined")
+            .unwrap()
+            .unwrap();
+        assert!(service.committed_router_info().borrow().encoded.is_none());
     }
 
     #[test]
