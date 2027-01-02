@@ -278,6 +278,8 @@ pub struct InspectionHandles {
     i2cp_live: Mutex<Option<Arc<I2cpServiceState>>>,
     /// Live service-tunnel manager published by its owner, when present.
     manager_live: Mutex<Option<Arc<ServiceTunnelManager>>>,
+    /// The validated store owner, read synchronously on demand without a cached peer list.
+    known_netdb_live: Mutex<Option<Arc<Mutex<crate::bootstrap::Bootstrap>>>>,
     /// Canonical address-book resolver cell published by the subsystem
     /// owner, when active.
     addressbook_live: Mutex<crate::addressbook::SharedAddressBook>,
@@ -372,6 +374,7 @@ impl InspectionHandles {
             sam_live: Mutex::new(None),
             i2cp_live: Mutex::new(None),
             manager_live: Mutex::new(None),
+            known_netdb_live: Mutex::new(None),
             addressbook_live: Mutex::new(crate::addressbook::SharedAddressBook::new()),
             log_live: Mutex::new(None),
             metrics_live: Mutex::new(None),
@@ -536,6 +539,63 @@ impl InspectionHandles {
             published.floodfill_mode = Some(floodfill_mode);
         }
         Ok(())
+    }
+
+    /// Install the canonical validated-store owner for point-in-time known
+    /// peer reads. Explicit fixture publications remain usable without an owner.
+    pub fn publish_known_netdb_owner(&self, bootstrap: Arc<Mutex<crate::bootstrap::Bootstrap>>) {
+        if let Ok(mut live) = self.known_netdb_live.lock() {
+            *live = Some(bootstrap);
+        }
+    }
+
+    pub(crate) fn publish_netdb_floodfill_mode(&self, mode: FloodfillMode) {
+        if let Ok(mut published) = self.published.lock() {
+            published.floodfill_mode = Some(mode);
+        }
+    }
+
+    fn known_peer_count(&self) -> Option<usize> {
+        let live = self.known_netdb_live.try_lock().ok()?.clone();
+        if let Some(live) = live {
+            let owner = live.try_lock().ok()?;
+            let own = owner.local_hash()?;
+            let store = owner.store();
+            store
+                .len()
+                .checked_sub(usize::from(store.get(&own).is_some()))
+        } else {
+            self.published
+                .try_lock()
+                .ok()?
+                .netdb_known
+                .as_ref()
+                .map(Vec::len)
+        }
+    }
+
+    fn known_peer_hashes(&self, limit: usize) -> Option<Vec<String>> {
+        let live = self.known_netdb_live.try_lock().ok()?.clone();
+        if let Some(live) = live {
+            let owner = live.try_lock().ok()?;
+            let own = owner.local_hash()?;
+            let store = owner.store();
+            let count = store
+                .len()
+                .checked_sub(usize::from(store.get(&own).is_some()))?;
+            if count > limit {
+                return None;
+            }
+            store
+                .iter()
+                .filter(|(hash, _)| **hash != own)
+                .map(|(hash, _)| i2pr_netdb::encode(hash.as_bytes()).ok())
+                .collect()
+        } else {
+            let attested = self.published.try_lock().ok()?;
+            let known = attested.netdb_known.as_ref()?;
+            (known.len() <= limit).then(|| known.clone())
+        }
     }
 
     /// Publishes bounded transport views.
@@ -1126,7 +1186,15 @@ impl core::fmt::Debug for InspectionHandles {
             .field("i2cp_endpoint", &self.i2cp_endpoint)
             .field("startup_services", &self.startup_services.len())
             .field("router_hash_published", &snapshots.router_hash.is_some())
-            .field("netdb_published", &snapshots.netdb_known.is_some())
+            .field(
+                "netdb_published",
+                &(snapshots.netdb_known.is_some()
+                    || self
+                        .known_netdb_live
+                        .try_lock()
+                        .ok()
+                        .is_some_and(|live| live.is_some())),
+            )
             .field("transport_published", &snapshots.ntcp2_peers.is_some())
             .field("tunnels_published", &snapshots.exploratory.is_some())
             .field("bans_published", &snapshots.bans.is_some())
@@ -1425,8 +1493,8 @@ pub(crate) fn proposal_network_condition_value(
     let error_code = |family_condition: &i2pr_transport::FamilyNetworkCondition| {
         // An *attested* empty peer set is `NoDescriptors`; an unattested one
         // is a gap, because "no descriptors" is a claim about the NetDB.
-        let known = handles.snapshots().netdb_known?;
-        Some(network_error_code(family_condition, !known.is_empty()).as_i64())
+        let known = handles.known_peer_count()?;
+        Some(network_error_code(family_condition, known != 0).as_i64())
     };
     let value = match key {
         "i2p.router.net.status.v6" => network_status_code(&condition.v6).as_i64(),
@@ -1823,8 +1891,29 @@ pub fn router_info_result(
     handles: &InspectionHandles,
     uptime_secs: u64,
 ) -> Result<serde_json::Value, InspectionGap> {
-    let snapshots = handles.snapshots();
     let row = source_row(selector);
+    // Peer lists have their own point-in-time nonblocking read. In
+    // particular, an owner lock conflict is a gap, not a stale snapshot.
+    if selector == RouterInfoSelector::NetDbKnownPeers {
+        return handles
+            .known_peer_hashes(MAX_INSPECTION_LIST)
+            .map(|peers| strings_value(&peers))
+            .ok_or_else(|| unpublished_295(&row));
+    }
+    if selector == RouterInfoSelector::NetDbActivePeers {
+        return handles
+            .published
+            .try_lock()
+            .ok()
+            .and_then(|published| {
+                published
+                    .netdb_active
+                    .as_ref()
+                    .map(|peers| strings_value(peers))
+            })
+            .ok_or_else(|| unpublished_295(&row));
+    }
+    let snapshots = handles.snapshots();
     let gap = |owner: &'static str, owner_plan: &'static str| InspectionGap {
         key: row.key,
         owner_plan,
@@ -1847,14 +1936,9 @@ pub fn router_info_result(
                 SourceAvailability::PublishedGated { owner, owner_plan } => gap(owner, owner_plan),
                 _ => gap("bootstrap identity", "288"),
             }),
-        RouterInfoSelector::NetDbKnownPeers => snapshots
-            .netdb_known
-            .map(|peers| strings_value(&peers))
-            .ok_or_else(|| unpublished_295(&row)),
-        RouterInfoSelector::NetDbActivePeers => snapshots
-            .netdb_active
-            .map(|peers| strings_value(&peers))
-            .ok_or_else(|| unpublished_295(&row)),
+        RouterInfoSelector::NetDbKnownPeers | RouterInfoSelector::NetDbActivePeers => {
+            unreachable!("peer lists handled above")
+        }
         RouterInfoSelector::NetDbFloodfillMode => snapshots
             .floodfill_mode
             .map(|mode| serde_json::Value::String(mode.as_str().to_owned()))
@@ -1990,6 +2074,18 @@ fn unpublished_295(row: &i2pr_i2pcontrol::SourceRow) -> InspectionGap {
         owner_plan: "295",
         owner: row.owner,
     }
+}
+
+/// Exact base known count is available even when the complete hash list
+/// exceeds the wire list ceiling. Read from the same committed owner.
+pub(crate) fn proposal_known_peer_count(
+    handles: &InspectionHandles,
+) -> Result<serde_json::Value, InspectionGap> {
+    let row = source_row(RouterInfoSelector::NetDbKnownPeers);
+    handles
+        .known_peer_count()
+        .map(|count| serde_json::Value::from(count as u64))
+        .ok_or_else(|| unpublished_295(&row))
 }
 
 /// Reads the published rolling metrics, when installed.
@@ -2773,6 +2869,99 @@ mod tests {
             "message: {}",
             gap.message()
         );
+    }
+
+    #[test]
+    fn known_peer_owner_reads_committed_store_without_self_or_stale_counts() {
+        use i2pr_crypto::RouterIdentityBundle;
+        use i2pr_netdb::{LocalRouterInfoBuilder, RouterInfoStoreConfig};
+        use i2pr_proto::{Date, Mapping};
+        use rand_chacha::ChaCha8Rng;
+        use rand_core::SeedableRng;
+
+        let handles = test_handles();
+        assert!(proposal_known_peer_count(&handles).is_err());
+        assert!(router_info_result(RouterInfoSelector::NetDbKnownPeers, &handles, 0).is_err());
+        let mut rng = ChaCha8Rng::seed_from_u64(0x4981);
+        let mut record = || {
+            let bundle = RouterIdentityBundle::generate(&mut rng).unwrap();
+            LocalRouterInfoBuilder::new(&bundle)
+                .build(Date::from_millis(1), Mapping::empty())
+                .unwrap()
+        };
+        let own = record();
+        let peer_a = record();
+        let peer_b = record();
+        let mut bootstrap = crate::bootstrap::Bootstrap::new(
+            RouterInfoStoreConfig::default(),
+            crate::config::ReseedConfig {
+                enabled: false,
+                max_sources: 4,
+                max_su3_bytes: 1024,
+                sources: vec![],
+            },
+        );
+        bootstrap.store_mut().insert(own.validated().clone());
+        bootstrap.replace_local(own);
+        let owner = Arc::new(Mutex::new(bootstrap));
+        handles.publish_known_netdb_owner(owner.clone());
+        assert_eq!(
+            proposal_known_peer_count(&handles).unwrap(),
+            serde_json::json!(0)
+        );
+        assert_eq!(
+            router_info_result(RouterInfoSelector::NetDbKnownPeers, &handles, 0).unwrap(),
+            serde_json::json!([])
+        );
+        assert!(router_info_result(RouterInfoSelector::NetDbActivePeers, &handles, 0).is_err());
+
+        {
+            let mut store = owner.lock().unwrap();
+            store.store_mut().insert(peer_a.validated().clone());
+            store.store_mut().insert(peer_b.validated().clone());
+            assert!(
+                proposal_known_peer_count(&handles).is_err(),
+                "contention gaps instead of deadlocking or reporting zero"
+            );
+            assert!(handles.known_peer_hashes(MAX_INSPECTION_LIST).is_none());
+        }
+        let mut expected = [peer_a.router_hash(), peer_b.router_hash()];
+        expected.sort();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|hash| i2pr_netdb::encode(hash.as_bytes()).unwrap())
+            .collect();
+        assert_eq!(
+            handles.known_peer_hashes(MAX_INSPECTION_LIST).unwrap(),
+            expected
+        );
+        assert_eq!(
+            proposal_known_peer_count(&handles).unwrap(),
+            serde_json::json!(2)
+        );
+        assert!(
+            handles.known_peer_hashes(1).is_none(),
+            "same full-list ceiling check never truncates"
+        );
+        {
+            let mut store = owner.lock().unwrap();
+            assert!(store.store_mut().remove(&peer_a.router_hash()));
+            assert!(store.store_mut().remove(&peer_b.router_hash()));
+        }
+        assert_eq!(
+            proposal_known_peer_count(&handles).unwrap(),
+            serde_json::json!(0)
+        );
+        assert_eq!(
+            handles.known_peer_hashes(MAX_INSPECTION_LIST).unwrap(),
+            Vec::<String>::new()
+        );
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = owner.lock().unwrap();
+            panic!("fixture owner poisoned");
+        }));
+        assert!(proposal_known_peer_count(&handles).is_err());
+        assert!(handles.known_peer_hashes(MAX_INSPECTION_LIST).is_none());
     }
 
     #[test]
